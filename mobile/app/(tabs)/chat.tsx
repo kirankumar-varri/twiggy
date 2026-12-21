@@ -19,7 +19,12 @@ import {
 } from '../../src/api/chatStream.ts';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
-import { getErrorPresentation, type ErrorPresentation } from '../../src/errors/errorMap.ts';
+import {
+  getApiNotConfiguredPresentation,
+  getErrorPresentation,
+  getOfflineErrorPresentation,
+  type ErrorPresentation,
+} from '../../src/errors/errorMap.ts';
 import { toSafePlainText } from '../../src/security/safeText.ts';
 import { COLORS } from '../../src/theme/colors.ts';
 
@@ -45,7 +50,7 @@ const QUICK_REPLIES = [
 ];
 
 export default function ChatScreen() {
-  const { apiBaseUrl, tokenStore, refreshCart, signOut, isMockMode } = useApp();
+  const { apiBaseUrl, tokenStore, refreshCart, refreshMe, signOut, isMockMode, isApiConfigured } = useApp();
   const router = useRouter();
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -61,9 +66,18 @@ export default function ChatScreen() {
   const [error, setError] = useState<ErrorPresentation | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<ScrollView | null>(null);
+  const resyncActionRef = useRef<() => Promise<void>>(async () => undefined);
+  resyncActionRef.current = async () => {
+    try {
+      await refreshMe();
+    } catch {
+      // 401 is handled by GraphQLClient onUnauthorized; offline keeps local view.
+    }
+    await refreshCart();
+  };
   const resyncRef = useRef(
     createForegroundResyncController(async () => {
-      await refreshCart();
+      await resyncActionRef.current();
     }),
   );
 
@@ -157,6 +171,12 @@ export default function ChatScreen() {
 
     setError(null);
     setInput('');
+
+    if (!isApiConfigured && !isMockMode) {
+      setError(getApiNotConfiguredPresentation());
+      return;
+    }
+
     const userId = `u_${Date.now()}`;
     const assistantId = `a_${Date.now() + 1}`;
     setMessages((prev) => [
@@ -171,13 +191,13 @@ export default function ChatScreen() {
           m.id === assistantId
             ? {
                 ...m,
-                text: 'Local mock mode is active. Set EXPO_PUBLIC_API_URL to stream live responses from POST /agent/stream. Meanwhile you can browse restaurants, edit your cart, and test checkout directly.',
+                text: 'Local mock mode is active (EXPO_PUBLIC_USE_MOCK=true). Set EXPO_PUBLIC_API_URL to stream live responses from POST /agent/stream. Meanwhile you can browse restaurants, edit your cart, and test checkout directly.',
                 tools: [
                   {
                     id: 'mock_tool_1',
                     name: 'search_restaurants',
                     argsText: '{"openOnly":true}',
-                    summary: 'Mock trace ready for M2 backend connection',
+                    summary: 'Mock trace (opt-in local mock mode)',
                   },
                 ],
                 card: { kind: 'cart_updated' },
@@ -185,6 +205,12 @@ export default function ChatScreen() {
             : m,
         ),
       );
+      return;
+    }
+
+    if (!apiBaseUrl.trim()) {
+      setMessages((prev) => prev.filter((m) => m.id !== assistantId));
+      setError(getApiNotConfiguredPresentation());
       return;
     }
 
@@ -213,7 +239,9 @@ export default function ChatScreen() {
       });
     } catch (err) {
       if (!controller.signal.aborted) {
-        setError(getErrorPresentation('INTERNAL', err instanceof Error ? err.message : undefined));
+        setMessages((prev) => prev.filter((m) => m.id !== assistantId || m.text.length > 0 || m.tools.length > 0));
+        const detail = err instanceof Error ? err.message : undefined;
+        setError(getOfflineErrorPresentation('write', detail || 'Could not reach the chat stream. Check your connection and try again.'));
       }
     } finally {
       abortRef.current = null;
@@ -234,6 +262,10 @@ export default function ChatScreen() {
         contentContainerStyle={styles.messagesContent}
         onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
       >
+        {!isApiConfigured && !isMockMode ? (
+          <ErrorBanner error={getApiNotConfiguredPresentation()} />
+        ) : null}
+
         {error ? (
           <ErrorBanner
             error={error}

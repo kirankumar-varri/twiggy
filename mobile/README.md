@@ -1,6 +1,6 @@
 # Twiggy Genie Mobile (Expo + React Native)
 
-Milestone 1 implementation using Expo Router, strict TypeScript, server-authoritative GraphQL operations aligned with `../graph/schema/schema.graphqls`, and SSE streaming via `expo/fetch` (`docs/ADR/0002-expo-sse-streaming.md`).
+Expo Router application in strict TypeScript using server-authoritative GraphQL operations aligned with `../graph/schema/schema.graphqls`, and SSE streaming via `expo/fetch` (`docs/ADR/0002-expo-sse-streaming.md`).
 
 Customers can browse restaurants, search/filter, inspect menus, edit their cart, and check out manually without using AI chat.
 
@@ -8,40 +8,59 @@ Customers can browse restaurants, search/filter, inspect menus, edit their cart,
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `EXPO_PUBLIC_API_URL` | Backend base URL (e.g. `http://localhost:8080`) | Falls back to local mock mode when unset |
-| `EXPO_PUBLIC_MCP_URL` | Optional explicit `/mcp` endpoint shown in Settings | `${EXPO_PUBLIC_API_URL}/mcp` |
-| `EXPO_PUBLIC_USE_MOCK` | Set `true` or `1` to force local mock GraphQL data | Auto-enabled when `EXPO_PUBLIC_API_URL` is empty |
+| `EXPO_PUBLIC_API_URL` | Backend base URL (e.g. `http://localhost:8080`) | Required; when unset, requests fail cleanly with an "API not configured" error banner (no silent mock fallback) |
+| `EXPO_PUBLIC_MCP_URL` | Optional explicit `/mcp` endpoint shown in Settings | `${EXPO_PUBLIC_API_URL}/mcp` when `EXPO_PUBLIC_API_URL` is set |
+| `EXPO_PUBLIC_USE_MOCK` | Set strictly to `true` in local dev to opt into local mock GraphQL data | Disabled (`false`); ignored when `__DEV__ === false` |
 
-## Running Tests Without Installing `node_modules`
+## Security & Offline Behavior
 
-Pure logic and security invariant tests run directly with Node 26 native TypeScript support:
+- **No silent mock fallback:** Production builds (`__DEV__ === false`) never activate `mockServer.ts`. Missing `EXPO_PUBLIC_API_URL` surfaces a clear configuration error instead of fake data on Login, Sign Up, Browse, Menu, Cart, Checkout, Orders, Profile, Settings, and AI Chat.
+- **Token storage (`SEC-18`):** Access token, refresh token, and expiry are stored exclusively in `expo-secure-store`. Static tests verify zero `AsyncStorage` usage anywhere in `src/` or `app/`.
+- **Proactive refresh & 401 sign-out:** `GraphQLClient` refreshes expiring sessions within 60 seconds of expiry, retries once on `401`/`UNAUTHENTICATED`, and clears session state on failed refresh. `AppContext` revalidates session and cart on `AppState` foreground resume.
+- **Non-sensitive SQLite cache (`cache.ts`):** Permits only `restaurants`, `menus`, and `last_orders` namespaces and rejects keys/payloads matching tokens, secrets, passwords, credentials, or addresses. Supports stale-while-revalidate metadata (`getRestaurantsWithMeta`, `getMenuWithMeta`, `getLastOrdersWithMeta`) for offline reads, while write attempts display an explicit offline error banner.
+- **Untrusted text (`SEC-06`):** Restaurant descriptions are rendered via `sanitizeUntrustedText` / `toSafePlainText` as inert plain text.
+- **High-value & approval safety:** Orders strictly above ₹2,000 require a second explicit acknowledgment step before placement; `approvalLogic.ts` prevents double-tap duplicate submits and blocks expired or changed-cart confirmations.
+
+## Verified Commands
+
+Run from `d:\twiggy`:
 
 ```powershell
-node --test tests/*.test.ts
+node --test mobile/tests/*.test.ts   # Runs pure logic, SSE, error map, and SEC-06/SEC-18 unit tests (17/17 pass)
+npm --prefix mobile run typecheck    # Runs tsc --noEmit (exit 0)
+npm --prefix mobile run lint         # Runs eslint . (ESLint 9 flat config; exit 0 for JS configs)
 ```
 
-After running `npm install` (with network access):
+Scripts defined in `mobile/package.json`:
+
+| Script | Command | Status |
+| --- | --- | --- |
+| `typecheck` | `tsc --noEmit` | Verified (exit 0; `"module": "ESNext"` enabled for `import.meta` in tests) |
+| `lint` | `eslint .` | Verified (exit 0; `eslint.config.js` covers JS configs — `.ts`/`.tsx` require installing `@typescript-eslint/parser` or `eslint-config-expo`) |
+| `test:unit` | `node --test tests/*.test.ts` | Verified (17/17 pass) |
+| `test` | `jest` | Configured for `jest-expo`; exits 1 currently because no `**/__tests__/**` or `*.spec.*` files exist (`tests/*.test.ts` runs via Node test runner) |
+| `codegen` | `graphql-codegen --config codegen.ts` | Configured (not run here to preserve hand-aligned `ALL_ERROR_CODES` constant in `src/graphql/types.ts`) |
+| `export:android` | `expo export --platform android --output-dir .expo-verify-dist` | Blocked by dependency tree issues noted below |
+
+## Android Export Verification Status
+
+Running `npx expo export --platform android --output-dir .expo-verify-dist` (with `EXPO_NO_TELEMETRY=1`) surfaced two dependency resolution issues in the current `node_modules` tree:
+
+1. **`expo-asset` not hoisted:** `@expo/metro-config` resolves `expo-asset/tools/hashAssetFiles` from `mobile/`, but npm nested it at `mobile/node_modules/expo/node_modules/expo-asset` (`11.0.5`). `"expo-asset": "~11.0.5"` has been added to `mobile/package.json`.
+2. **`query-string` missing from `expo-router@4.0.22`:** With `NODE_PATH` temporarily pointing at `mobile/node_modules/expo/node_modules`, Metro starts and fails resolving `query-string` (imported via `require("query-string")` in `expo-router/build/fork/getPathFromState.js`, though not listed in `expo-router`'s `dependencies`).
+
+To complete Android export once online:
 
 ```powershell
-npm run codegen      # Overwrites src/graphql/types.ts from ../graph/schema/schema.graphqls
-npm run typecheck    # Runs tsc --noEmit
-npm run lint         # Runs eslint
-npm run test:unit    # Runs Node unit tests
-npm test             # Runs jest-expo tests
+npm --prefix mobile install expo-asset@~11.0.5 query-string@^7.1.3
+$env:EXPO_NO_TELEMETRY = '1'
+npm --prefix mobile run export:android
+Remove-Item -Recurse -Force mobile\.expo-verify-dist
 ```
+
+Note: Do not run `expo export` without `EXPO_NO_TELEMETRY=1` in restricted environments where `~/.expo` is not writable.
 
 ## Expo Go vs Development Build
 
-- **Expo Go:** Works for Browse, Menu, Cart, Checkout, Order Status, Profile, Settings, `expo-secure-store`, `expo-sqlite`, and `expo-clipboard`. Note that `expo-screen-capture` screenshot blocking may be partial on some iOS/Android Expo Go builds, and `newArchEnabled: true` requires a matching Expo SDK 52 Expo Go client.
-- **Development Build (recommended for M2+):** Required for full native `expo-screen-capture` verification, custom URL scheme deep links (`twiggygenie://`) for OAuth/PKCE Google sign-in, and production SSE background-resume validation on physical iOS/Android devices.
-
-## M2 Integration Checklist
-
-1. Install packages (`npm install`), add ESLint config matching installed Expo version, and run `npm run codegen`, `npm run typecheck`, `npm run lint`.
-2. Point `EXPO_PUBLIC_API_URL` at the live Go backend (`/graphql`, `/agent/stream`, `/mcp`).
-3. Verify live `POST /agent/stream` SSE event shapes (`token`, `tool_call`, `tool_result`, `cart_updated`, `approval_required`, `final`, `error`) and `: ping` keep-alives on iOS and Android.
-4. Confirm backend `refreshSession` rotation, 401 behavior, and `WWW-Authenticate` headers with `SecureTokenStore`.
-5. Validate `PREVIEW_ID_ONLY` warning UX and `HIGH_VALUE_ACK_REQUIRED` (`> ₹2,000`) end-to-end against server transactions.
-6. Test `R041`, `R007`, and `R013` live from PostgreSQL seed data in Discovery, Menu, Cart, and AI Chat.
-7. Run screenshot capture check on Settings PAT reveal using a Development Build on physical iOS and Android devices.
-8. Add Google PKCE sign-in flow (`expo-auth-session` / `expo-web-browser`) once backend OAuth callback contract is finalized.
+- **Expo Go:** Suitable for initial UI checks (Browse, Menu, Cart, Checkout, Order Status, Profile, Settings, `expo-secure-store`, `expo-sqlite`, `expo-clipboard`) once dependencies resolve cleanly. `expo-screen-capture` blocking may be partial inside Expo Go on some OS versions, and `newArchEnabled: true` requires a matching Expo SDK 52 Expo Go client.
+- **Development Build (recommended for device QA):** Required for full native `expo-screen-capture` verification on PAT reveal, custom URL scheme deep links (`twiggygenie://`), and live SSE background-resume validation against the Go backend on physical iOS/Android devices.

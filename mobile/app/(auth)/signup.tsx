@@ -13,7 +13,12 @@ import {
 import { Link, useRouter } from 'expo-router';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
-import { getErrorPresentation, type ErrorPresentation } from '../../src/errors/errorMap.ts';
+import {
+  getApiNotConfiguredPresentation,
+  getErrorPresentation,
+  getOfflineErrorPresentation,
+  type ErrorPresentation,
+} from '../../src/errors/errorMap.ts';
 import type { AuthPayload } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
 import { COLORS } from '../../src/theme/colors.ts';
@@ -21,7 +26,7 @@ import { COLORS } from '../../src/theme/colors.ts';
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai'];
 
 export default function SignUpScreen() {
-  const { client, setSession } = useApp();
+  const { client, setSession, isApiConfigured, isMockMode } = useApp();
   const router = useRouter();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -56,7 +61,13 @@ export default function SignUpScreen() {
       router.replace('/profile');
     } catch (err) {
       if (err instanceof GraphQLClientError) {
-        setError(getErrorPresentation(err.code, err.message));
+        if (err.kind === 'unconfigured') {
+          setError(getApiNotConfiguredPresentation());
+        } else if (err.kind === 'offline') {
+          setError(getOfflineErrorPresentation('write', err.message));
+        } else {
+          setError(getErrorPresentation(err.code, err.message));
+        }
       } else {
         setError(getErrorPresentation('INTERNAL'));
       }
@@ -71,6 +82,10 @@ export default function SignUpScreen() {
         <View style={styles.card}>
           <Text style={styles.title}>Create Account</Text>
           <Text style={styles.subtitle}>Tokens are stored securely in device SecureStore only.</Text>
+
+          {!isApiConfigured && !isMockMode ? (
+            <ErrorBanner error={getApiNotConfiguredPresentation()} />
+          ) : null}
 
           {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
 

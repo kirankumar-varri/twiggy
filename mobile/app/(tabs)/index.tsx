@@ -14,7 +14,12 @@ import { useRouter } from 'expo-router';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import { formatEtaBasis } from '../../src/domain/format.ts';
-import { getErrorPresentation, type ErrorPresentation } from '../../src/errors/errorMap.ts';
+import {
+  getApiNotConfiguredPresentation,
+  getErrorPresentation,
+  getOfflineErrorPresentation,
+  type ErrorPresentation,
+} from '../../src/errors/errorMap.ts';
 import type { Restaurant } from '../../src/graphql/types.ts';
 import { toSafePlainText } from '../../src/security/safeText.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
@@ -41,6 +46,10 @@ export default function DiscoveryScreen() {
       else setLoading(true);
       setError(null);
       const cacheKey = `list_${cuisine}_${openOnly ? 'open' : 'all'}`;
+      const cached = await cache.getRestaurantsWithMeta(cacheKey).catch(() => null);
+      if (cached && cached.value.length > 0 && !isRefresh) {
+        setRestaurants(cached.value);
+      }
       try {
         const data = await client.request<{ searchRestaurants: Restaurant[] }>('SearchRestaurants', {
           input: {
@@ -55,10 +64,17 @@ export default function DiscoveryScreen() {
         setRestaurants(data.searchRestaurants);
         await cache.saveRestaurants(cacheKey, data.searchRestaurants).catch(() => undefined);
       } catch (err) {
-        const cached = await cache.getRestaurants(cacheKey).catch(() => null);
-        if (cached) setRestaurants(cached);
         if (err instanceof GraphQLClientError) {
-          setError(getErrorPresentation(err.code, err.message));
+          if (err.kind === 'unconfigured') {
+            setError(getApiNotConfiguredPresentation());
+          } else if (err.kind === 'offline') {
+            const detail = cached
+              ? 'Offline. Showing cached restaurants until the connection returns.'
+              : 'Offline. Connect to the internet to load restaurants.';
+            setError(getOfflineErrorPresentation('read', detail));
+          } else {
+            setError(getErrorPresentation(err.code, err.message));
+          }
         } else {
           setError(getErrorPresentation('INTERNAL'));
         }

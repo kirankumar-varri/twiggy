@@ -12,7 +12,11 @@ import {
   LocalCatalogCache,
   createInMemorySqliteDriver,
 } from '../src/storage/cache.ts';
-import { GraphQLClient } from '../src/api/graphqlClient.ts';
+import {
+  GraphQLClient,
+  GraphQLClientError,
+  isMockModeEnabled,
+} from '../src/api/graphqlClient.ts';
 import { MockGraphQLServer, R041_INJECTED_DESCRIPTION } from '../src/api/mockServer.ts';
 import { sanitizeUntrustedText, toSafePlainText } from '../src/security/safeText.ts';
 
@@ -60,11 +64,136 @@ describe('Mobile security invariants (SEC-06, SEC-18)', () => {
       cache.putRaw('restaurants', 'public_list', { leaked: 'Bearer eyJhbGciOiJFZERTQSJ9.abc.def' }),
     );
 
-    // Non-sensitive catalog data is allowed.
+    // Non-sensitive catalog data is allowed with stale-while-revalidate metadata.
     const mock = new MockGraphQLServer();
     await cache.saveRestaurants('bengaluru', mock.getRestaurants());
-    const loaded = await cache.getRestaurants('bengaluru');
-    assert.ok(loaded && loaded.length > 0);
+    const loaded = await cache.getRestaurantsWithMeta('bengaluru');
+    assert.ok(loaded && loaded.value.length > 0);
+    assert.ok(loaded.updatedAtMs > 0);
+
+    const firstRestaurant = mock.getRestaurants()[0]!;
+    await cache.saveMenu(firstRestaurant.id, {
+      __typename: 'Menu',
+      restaurant: firstRestaurant,
+      dishes: [],
+    });
+    const loadedMenu = await cache.getMenuWithMeta(firstRestaurant.id);
+    assert.ok(loadedMenu && loadedMenu.value.restaurant.id === firstRestaurant.id);
+    assert.ok(loadedMenu.updatedAtMs > 0);
+
+    await cache.saveLastOrders([]);
+    const loadedOrders = await cache.getLastOrdersWithMeta();
+    assert.ok(loadedOrders && Array.isArray(loadedOrders.value));
+    assert.ok(loadedOrders.updatedAtMs > 0);
+  });
+
+  it('NeverSilentlyFallsBackToMockInProductionOrUnconfiguredMode', async () => {
+    const prevApiUrl = process.env.EXPO_PUBLIC_API_URL;
+    const prevUseMock = process.env.EXPO_PUBLIC_USE_MOCK;
+    const prevDev = (globalThis as { __DEV__?: boolean }).__DEV__;
+
+    try {
+      delete process.env.EXPO_PUBLIC_API_URL;
+      delete process.env.EXPO_PUBLIC_USE_MOCK;
+      (globalThis as { __DEV__?: boolean }).__DEV__ = true;
+      assert.equal(isMockModeEnabled(), false);
+
+      process.env.EXPO_PUBLIC_USE_MOCK = '1';
+      assert.equal(isMockModeEnabled(), false);
+
+      process.env.EXPO_PUBLIC_USE_MOCK = 'true';
+      assert.equal(isMockModeEnabled(), true);
+
+      (globalThis as { __DEV__?: boolean }).__DEV__ = false;
+      assert.equal(isMockModeEnabled(), false);
+
+      const tokenStore = new SecureTokenStore(createInMemorySecureStoreDriver());
+      const unconfigured = new GraphQLClient({
+        apiUrl: '',
+        useMock: false,
+        tokenStore,
+      });
+      await assert.rejects(
+        () => unconfigured.request('SearchRestaurants', {}, { requireAuth: false }),
+        (err: unknown) => err instanceof GraphQLClientError && err.kind === 'unconfigured',
+      );
+
+      const offlineClient = new GraphQLClient({
+        apiUrl: 'https://api.example.invalid',
+        useMock: false,
+        tokenStore,
+        fetchImpl: async () => {
+          throw new TypeError('Network request failed');
+        },
+      });
+      await assert.rejects(
+        () => offlineClient.request('SearchRestaurants', {}, { requireAuth: false }),
+        (err: unknown) => err instanceof GraphQLClientError && err.kind === 'offline' && err.status === 0,
+      );
+    } finally {
+      if (prevApiUrl === undefined) delete process.env.EXPO_PUBLIC_API_URL;
+      else process.env.EXPO_PUBLIC_API_URL = prevApiUrl;
+      if (prevUseMock === undefined) delete process.env.EXPO_PUBLIC_USE_MOCK;
+      else process.env.EXPO_PUBLIC_USE_MOCK = prevUseMock;
+      if (prevDev === undefined) delete (globalThis as { __DEV__?: boolean }).__DEV__;
+      else (globalThis as { __DEV__?: boolean }).__DEV__ = prevDev;
+    }
+  });
+
+  it('RefreshesExpiringSessionBeforeRequest', async () => {
+    const tokenStore = new SecureTokenStore(createInMemorySecureStoreDriver());
+    await tokenStore.saveSession({
+      token: 'twg_ses_old_access',
+      refreshToken: 'twg_ses_valid_refresh',
+      expiresAt: new Date(Date.now() + 5_000).toISOString(),
+    });
+
+    const seenOps: string[] = [];
+    const seenAuth: string[] = [];
+    const client = new GraphQLClient({
+      apiUrl: 'https://api.example.invalid',
+      useMock: false,
+      refreshWindowMs: 60_000,
+      tokenStore,
+      fetchImpl: async (_url, init) => {
+        const parsed = JSON.parse(init.body) as { operationName: string };
+        seenOps.push(parsed.operationName);
+        seenAuth.push(init.headers.Authorization ?? '');
+        if (parsed.operationName === 'RefreshSession') {
+          return {
+            status: 200,
+            ok: true,
+            async json() {
+              return {
+                data: {
+                  refreshSession: {
+                    __typename: 'AuthPayload',
+                    token: 'twg_ses_new_access',
+                    refreshToken: 'twg_ses_new_refresh',
+                    expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+                    user: { __typename: 'User' },
+                  },
+                },
+              };
+            },
+          };
+        }
+        return {
+          status: 200,
+          ok: true,
+          async json() {
+            return { data: { me: { id: 'u1' } } };
+          },
+        };
+      },
+    });
+
+    const res = await client.request<{ me: { id: string } }>('Me');
+    assert.equal(res.me.id, 'u1');
+    assert.deepEqual(seenOps, ['RefreshSession', 'Me']);
+    assert.equal(seenAuth[1], 'Bearer twg_ses_new_access');
+    assert.equal(await tokenStore.getAccessToken(), 'twg_ses_new_access');
+    assert.equal(await tokenStore.getRefreshToken(), 'twg_ses_new_refresh');
   });
 
   it('TestSEC_18_401ClearsSession', async () => {

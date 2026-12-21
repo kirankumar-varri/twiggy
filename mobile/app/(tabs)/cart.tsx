@@ -12,7 +12,12 @@ import { useRouter } from 'expo-router';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import { formatPaise } from '../../src/domain/format.ts';
-import { getErrorPresentation, type ErrorPresentation } from '../../src/errors/errorMap.ts';
+import {
+  getApiNotConfiguredPresentation,
+  getErrorPresentation,
+  getOfflineErrorPresentation,
+  type ErrorPresentation,
+} from '../../src/errors/errorMap.ts';
 import type { Cart, UpdateCartItemResult } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
 import { COLORS } from '../../src/theme/colors.ts';
@@ -50,7 +55,13 @@ export default function CartScreen() {
       }
     } catch (err) {
       if (err instanceof GraphQLClientError) {
-        setError(getErrorPresentation(err.code, err.message));
+        if (err.kind === 'unconfigured') {
+          setError(getApiNotConfiguredPresentation());
+        } else if (err.kind === 'offline') {
+          setError(getOfflineErrorPresentation('write', 'You are offline. Updating your cart requires a live connection.'));
+        } else {
+          setError(getErrorPresentation(err.code, err.message));
+        }
       } else {
         setError(getErrorPresentation('INTERNAL'));
       }
@@ -66,7 +77,13 @@ export default function CartScreen() {
       setCartState(data.clearCart);
     } catch (err) {
       if (err instanceof GraphQLClientError) {
-        setError(getErrorPresentation(err.code, err.message));
+        if (err.kind === 'unconfigured') {
+          setError(getApiNotConfiguredPresentation());
+        } else if (err.kind === 'offline') {
+          setError(getOfflineErrorPresentation('write', 'You are offline. Clearing your cart requires a live connection.'));
+        } else {
+          setError(getErrorPresentation(err.code, err.message));
+        }
       } else {
         setError(getErrorPresentation('INTERNAL'));
       }

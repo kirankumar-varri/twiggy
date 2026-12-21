@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { GraphQLClient, getApiBaseUrl, getMcpUrl } from '../api/graphqlClient.ts';
+import { AppState } from 'react-native';
+import { GraphQLClient, GraphQLClientError, getApiBaseUrl, getMcpUrl } from '../api/graphqlClient.ts';
 import type { Cart, User } from '../graphql/types.ts';
 import { LocalCatalogCache } from '../storage/cache.ts';
 import { SecureTokenStore, type SessionTokens } from '../storage/secureTokens.ts';
@@ -15,6 +16,8 @@ interface AppContextValue {
   isAuthenticated: boolean;
   isBootstrapping: boolean;
   isMockMode: boolean;
+  isApiConfigured: boolean;
+  isOffline: boolean;
   setSession: (session: SessionTokens, user: User) => Promise<void>;
   signOut: () => Promise<void>;
   refreshMe: () => Promise<void>;
@@ -31,6 +34,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [cart, setCart] = useState<Cart | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
+  const [isOffline, setIsOffline] = useState(false);
+  const appStateRef = useRef<string>(AppState.currentState ?? 'active');
 
   if (!tokenStoreRef.current) {
     tokenStoreRef.current = new SecureTokenStore();
@@ -57,21 +62,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const data = await client.request<{ cart: Cart }>('Cart');
       setCart(data.cart);
+      setIsOffline(false);
       return data.cart;
-    } catch {
+    } catch (err) {
+      if (err instanceof GraphQLClientError && err.kind === 'offline') {
+        setIsOffline(true);
+      }
       return null;
     }
   }, [client]);
 
   const refreshMe = useCallback(async () => {
-    const data = await client.request<{ me: User }>('Me');
-    setUser(data.me);
+    try {
+      const data = await client.request<{ me: User }>('Me');
+      setUser(data.me);
+      setIsOffline(false);
+    } catch (err) {
+      if (err instanceof GraphQLClientError && err.kind === 'offline') {
+        setIsOffline(true);
+      }
+      throw err;
+    }
   }, [client]);
 
   const setSession = useCallback(
     async (session: SessionTokens, nextUser: User) => {
       await tokenStoreRef.current!.saveSession(session);
       setUser(nextUser);
+      setIsOffline(false);
       await refreshCart();
     },
     [refreshCart],
@@ -79,13 +97,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     try {
-      await client.request('SignOut');
+      if (client.isConfigured()) {
+        await client.request('SignOut');
+      }
     } catch {
       // Ignore network errors while clearing local session.
     }
     await tokenStoreRef.current!.clearSession();
     setUser(null);
     setCart(null);
+    setIsOffline(false);
   }, [client]);
 
   useEffect(() => {
@@ -100,13 +121,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const data = await client.request<{ me: User }>('Me');
         if (!active) return;
         setUser(data.me);
+        setIsOffline(false);
         const cartData = await client.request<{ cart: Cart }>('Cart');
         if (active) setCart(cartData.cart);
-      } catch {
-        await tokenStoreRef.current!.clearSession();
-        if (active) {
-          setUser(null);
-          setCart(null);
+      } catch (err) {
+        const isAuthFailure =
+          err instanceof GraphQLClientError && (err.code === 'UNAUTHENTICATED' || err.status === 401);
+        if (isAuthFailure) {
+          await tokenStoreRef.current!.clearSession();
+          if (active) {
+            setUser(null);
+            setCart(null);
+          }
+        } else if (err instanceof GraphQLClientError && err.kind === 'offline' && active) {
+          setIsOffline(true);
         }
       } finally {
         if (active) setIsBootstrapping(false);
@@ -116,6 +144,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       active = false;
     };
   }, [client]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextState;
+      const resumedFromBackground =
+        (prevState === 'background' || prevState === 'inactive') && nextState === 'active';
+      if (!resumedFromBackground || !user || !client.isConfigured()) return;
+
+      // Revalidate session (triggers proactive token refresh or 401 sign-out) and cart state.
+      refreshMe()
+        .then(() => refreshCart())
+        .catch(() => {
+          // 401 already clears session via GraphQLClient.onUnauthorized; offline errors keep local state.
+        });
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [user, client, refreshMe, refreshCart]);
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -129,6 +177,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isAuthenticated: Boolean(user),
       isBootstrapping,
       isMockMode: client.isMock(),
+      isApiConfigured: client.isConfigured(),
+      isOffline,
       setSession,
       signOut,
       refreshMe,
@@ -136,7 +186,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setCartState: setCart,
       setUserState: setUser,
     }),
-    [client, user, cart, isBootstrapping, setSession, signOut, refreshMe, refreshCart],
+    [client, user, cart, isBootstrapping, isOffline, setSession, signOut, refreshMe, refreshCart],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

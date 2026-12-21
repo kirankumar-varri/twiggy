@@ -184,7 +184,7 @@ export async function streamAgentChat(params: StreamAgentChatParams): Promise<vo
     },
     body: JSON.stringify({
       message: params.message,
-      sessionId: params.sessionId,
+      session_id: params.sessionId,
     }),
     signal: params.signal,
   });

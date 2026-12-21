@@ -178,3 +178,35 @@ export function getErrorPresentation(code: ErrorCode | string | undefined, serve
     message: trimmed && trimmed.length > 0 ? trimmed : mapped.message,
   };
 }
+
+export function getApiNotConfiguredPresentation(): ErrorPresentation {
+  return {
+    code: 'INTERNAL',
+    title: 'API not configured',
+    message: 'Backend endpoint is missing. Set EXPO_PUBLIC_API_URL before connecting.',
+    recoveryAction: 'Configure EXPO_PUBLIC_API_URL and reload',
+    retryable: false,
+  };
+}
+
+export function getOfflineErrorPresentation(
+  mode: 'read' | 'write',
+  detail?: string,
+): ErrorPresentation {
+  if (mode === 'write') {
+    return {
+      code: 'INTERNAL',
+      title: 'You are offline',
+      message: detail ?? 'This action requires a live connection to the server. Reconnect and try again.',
+      recoveryAction: 'Retry when online',
+      retryable: true,
+    };
+  }
+  return {
+    code: 'INTERNAL',
+    title: 'Offline mode',
+    message: detail ?? 'Could not reach the server. Showing cached data where available.',
+    recoveryAction: 'Retry connection',
+    retryable: true,
+  };
+}

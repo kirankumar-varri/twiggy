@@ -14,7 +14,12 @@ import { useRouter } from 'expo-router';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import { ScreenshotSafeView } from '../../src/components/ScreenshotSafeView.tsx';
-import { getErrorPresentation, type ErrorPresentation } from '../../src/errors/errorMap.ts';
+import {
+  getApiNotConfiguredPresentation,
+  getErrorPresentation,
+  getOfflineErrorPresentation,
+  type ErrorPresentation,
+} from '../../src/errors/errorMap.ts';
 import type { ApprovalMode, CreatedToken, PersonalAccessToken, User } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
 import { COLORS } from '../../src/theme/colors.ts';
@@ -74,7 +79,13 @@ export default function SettingsScreen() {
       await loadTokens();
     } catch (err) {
       if (err instanceof GraphQLClientError) {
-        setError(getErrorPresentation(err.code, err.message));
+        if (err.kind === 'unconfigured') {
+          setError(getApiNotConfiguredPresentation());
+        } else if (err.kind === 'offline') {
+          setError(getOfflineErrorPresentation('write', 'You are offline. Creating a token requires a live connection.'));
+        } else {
+          setError(getErrorPresentation(err.code, err.message));
+        }
       } else {
         setError(getErrorPresentation('INTERNAL'));
       }
@@ -88,7 +99,13 @@ export default function SettingsScreen() {
       await loadTokens();
     } catch (err) {
       if (err instanceof GraphQLClientError) {
-        setError(getErrorPresentation(err.code, err.message));
+        if (err.kind === 'unconfigured') {
+          setError(getApiNotConfiguredPresentation());
+        } else if (err.kind === 'offline') {
+          setError(getOfflineErrorPresentation('write', 'You are offline. Revoking a token requires a live connection.'));
+        } else {
+          setError(getErrorPresentation(err.code, err.message));
+        }
       }
     }
   };
@@ -101,7 +118,13 @@ export default function SettingsScreen() {
       setConfirmPreviewMode(false);
     } catch (err) {
       if (err instanceof GraphQLClientError) {
-        setError(getErrorPresentation(err.code, err.message));
+        if (err.kind === 'unconfigured') {
+          setError(getApiNotConfiguredPresentation());
+        } else if (err.kind === 'offline') {
+          setError(getOfflineErrorPresentation('write', 'You are offline. Updating approval mode requires a live connection.'));
+        } else {
+          setError(getErrorPresentation(err.code, err.message));
+        }
       } else {
         setError(getErrorPresentation('INTERNAL'));
       }
@@ -157,9 +180,13 @@ export default function SettingsScreen() {
         <Text style={styles.label}>MCP Endpoint URL</Text>
         <View style={styles.copyBox}>
           <Text style={styles.mono} numberOfLines={1}>
-            {mcpUrl}
+            {mcpUrl || 'Not configured (set EXPO_PUBLIC_API_URL)'}
           </Text>
-          <Pressable style={styles.smallBtn} onPress={() => copyToClipboard(mcpUrl, 'MCP URL')}>
+          <Pressable
+            style={[styles.smallBtn, !mcpUrl && styles.disabled]}
+            disabled={!mcpUrl}
+            onPress={() => copyToClipboard(mcpUrl, 'MCP URL')}
+          >
             <Text style={styles.smallBtnText}>Copy</Text>
           </Pressable>
         </View>
@@ -330,4 +357,5 @@ const styles = StyleSheet.create({
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
   dangerBtn: { backgroundColor: COLORS.danger, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6 },
   dangerBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
+  disabled: { opacity: 0.45 },
 });
