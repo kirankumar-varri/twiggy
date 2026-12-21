@@ -69,6 +69,7 @@ func callMCP(t *testing.T, srvURL, token, origin, tool string, args any) (int, b
 	})
 	req, _ := http.NewRequest(http.MethodPost, srvURL+"/mcp", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

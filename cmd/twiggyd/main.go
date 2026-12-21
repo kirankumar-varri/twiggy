@@ -11,11 +11,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kirankumar-varri/twiggy/graph/resolver"
 	"github.com/kirankumar-varri/twiggy/internal/agent"
 	"github.com/kirankumar-varri/twiggy/internal/approval"
 	"github.com/kirankumar-varri/twiggy/internal/auth"
 	"github.com/kirankumar-varri/twiggy/internal/commerce"
 	"github.com/kirankumar-varri/twiggy/internal/domain"
+	twiggygql "github.com/kirankumar-varri/twiggy/internal/graphql"
 	"github.com/kirankumar-varri/twiggy/internal/httpx"
 	"github.com/kirankumar-varri/twiggy/internal/mcp"
 	"github.com/kirankumar-varri/twiggy/internal/platform"
@@ -96,6 +98,12 @@ func buildServerWithProvider(cfg platform.Config, logger *slog.Logger, provider 
 		AllowIP:        func(ip string) bool { return evalLimiter.Allow("eval:" + ip) },
 	}))
 	mux.Handle("/mcp", mcpHandler)
+	mux.Handle("/graphql", resolver.NewExecutableHandler(
+		engine,
+		resolver.MemoryAuthAdapter{Store: authStore},
+		authStore,
+		twiggygql.DefaultGuardConfig(),
+	))
 	mux.Handle("/agent/stream", httpx.Chain(
 		newAgentStreamHandler(deps, provider, sessions, cfg.AllowedHosts, cfg.AllowedOrigins),
 		httpx.OriginHostGuard(cfg.AllowedHosts, cfg.AllowedOrigins),
