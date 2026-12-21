@@ -1,9 +1,9 @@
 # Twiggy Genie — MCP Client Setup
 
-- **Endpoint:** `internal/mcp/**`
+- **Owner:** Agent 2 (`internal/mcp/**`)
 - **Date:** 2026-12-21
-- **Status:** Implemented (official `github.com/modelcontextprotocol/go-sdk v1.9.1` Streamable HTTP transport)
-- **Transport:** Stateless Streamable HTTP at `<BASE_URL>/mcp` (e.g., `http://localhost:8080/mcp` locally or `https://<host>/mcp` deployed). Supports `POST` with `Accept: application/json, text/event-stream` and returns `application/json` responses (`Stateless: true`, `JSONResponse: true`). `GET` and `DELETE` return `405 Method Not Allowed` with `Allow: POST`. See [ADR 0004](ADR/0004-mcp-sdk-migration.md).
+- **Status:** Draft — exact `/api/eval/token` request/response fields and production base URL are **pending `docs/SPEC.md` and Agent 1 Milestone M1**.
+- **Transport:** Streamable HTTP at `<BASE_URL>/mcp` (e.g., `http://localhost:8080/mcp` locally or `https://<host>/mcp` deployed).
 
 > **Security:** Never hardcode real bearer tokens in committed config files (`.cursor/mcp.json`, `claude_desktop_config.json`, scripts, or git history). Always pass tokens via environment variables and never log `Authorization` headers.
 
@@ -11,34 +11,16 @@
 
 ## 1. Getting a Test Token (`POST /api/eval/token`)
 
-Requires `EVAL_ENABLED=true` on the backend. Protected by stricter IP rate limiting and an active-eval-user cap (`EVAL_MAX_ACTIVE_USERS`) per ADR 0003 D4.
+> **Pending `SPEC.md`:** Confirm exact JSON request body fields, response token key, and whether an API key or header is required once Agent 1 ships Milestone M1 (`EVAL_ENABLED=true` required).
 
 ```bash
 export TWIGGY_BASE_URL="http://localhost:8080"
 
+# Replace <PAYLOAD> with the SPEC-defined JSON body once SPEC v1.0 is tagged.
 curl -fsS -X POST "${TWIGGY_BASE_URL}/api/eval/token" \
   -H "Content-Type: application/json" \
-  -d '{
-    "diet": "veg",
-    "allergens": ["peanut"],
-    "city": "Bengaluru",
-    "budget_inr": 600,
-    "approval_mode": "explicit_app"
-  }'
+  -d '<PAYLOAD>'
 ```
-
-Response shape (ADR 0003 D4):
-
-```json
-{
-  "token": "twg_evl_...",
-  "user_id": "eval-...",
-  "expires_at": "2026-12-21T16:00:00Z"
-}
-```
-
-- `approval_mode` is optional and accepts `"explicit_app"` (default) or `"preview_id_only"`.
-- Issued tokens carry the scoped eval principal (`kind: "eval"`) with scopes `catalog:read`, `cart:write`, `order:preview`, `order:place`, `order:read`, and `order:cancel`. Only SHA-256 hashes of opaque tokens are stored server-side.
 
 Once you receive the bearer token, export it in your shell (never paste it into committed files):
 
@@ -46,7 +28,7 @@ Once you receive the bearer token, export it in your shell (never paste it into 
 export TWIGGY_MCP_TOKEN="<paste-token-here>"
 ```
 
-Unauthenticated requests to `/mcp` return `401 Unauthorized` with `WWW-Authenticate: Bearer realm="twiggy-mcp"`. Disallowed browser `Origin` or `Host` headers return `403 Forbidden` (`SEC-12`).
+Unauthenticated requests to `/mcp` must return `401 Unauthorized` with a `WWW-Authenticate` header.
 
 ---
 
@@ -109,7 +91,7 @@ Add to `claude_desktop_config.json`:
 }
 ```
 
-*(Note: verify the exact `mcp-remote` flag behavior for Streamable HTTP vs SSE and local `http://` endpoints against the installed `mcp-remote` version during integration testing.)*
+*(Note: verify the exact `mcp-remote` flag behavior for Streamable HTTP vs SSE and local `http://` endpoints against the installed `mcp-remote` version when testing at Milestone M2.)*
 
 ---
 
@@ -138,50 +120,6 @@ Ensure `TWIGGY_MCP_TOKEN` is exported in the environment from which Cursor is la
 
 ---
 
-## 5. In-Process Client (For Genie Runtime)
+## 5. In-Process Client (For Agent 3)
 
-The internal ordering runtime connects directly in-process without opening a network socket while traversing the **identical** HTTP middleware, bearer auth, per-token rate limiter, body cap, JSON-RPC 2.0 dispatch, schema validation, and `untrusted_text` hygiene path as `/mcp`:
-
-```go
-func NewInMemoryClient(principal Principal, svc CommerceService, opts ...Option) *InMemoryClient
-```
-
-Usage example:
-
-```go
-client := mcp.NewInMemoryClient(
-    principal,
-    commerceService,
-    mcp.WithResourceReader(resourceReader),
-    mcp.WithLogger(logger),
-)
-
-tools, err := client.ListTools(ctx)
-res, err := client.CallTool(ctx, "search_restaurants", map[string]any{
-    "city":  "Bengaluru",
-    "limit": 5,
-})
-```
-
-### Transport Implementation Note
-
-`internal/mcp` runs on the official Go MCP SDK (`github.com/modelcontextprotocol/go-sdk/mcp v1.9.1`):
-- Remote `/mcp` uses `mcp.NewStreamableHTTPHandler` with `Stateless: true`, `JSONResponse: true`, and strict outer HTTP middleware for `Host`/`Origin` validation (`403`), Bearer auth (`401`), per-token SHA-256 rate limiting (`429`), zero token passthrough, body caps (`413`), and structured `slog` logging.
-- `NewInMemoryClient` connects `mcp.NewClient` and `*mcp.Server` over `mcp.NewInMemoryTransports()` with identical auth, rate-limiting, validation (`additionalProperties: false` per `AUD-001`), scope, and `untrusted_text` hygiene checks.
-- Raw HTTP clients calling `/mcp` directly must send `Content-Type: application/json` and `Accept: application/json, text/event-stream` (handled automatically by `mcp.StreamableClientTransport`, MCP Inspector, Claude Desktop, and Cursor).
-
-## 6. Scripted Demo Client (`cmd/mcpclient-demo`)
-
-`cmd/mcpclient-demo` connects via the official SDK client (`mcp.NewClient` + `mcp.StreamableClientTransport` with `DisableStandaloneSSE: true`).
-
-Run against a self-contained local demo server (no database required):
-
-```bash
-go run ./cmd/mcpclient-demo
-```
-
-Or run against a live `/mcp` server:
-
-```bash
-TWIGGY_MCP_TOKEN="<token>" go run ./cmd/mcpclient-demo -url "http://localhost:8080/mcp"
-```
+> **Pending Agent 1 M1 + Go 1.23+:** Once `internal/mcp` is implemented, Agent 3 will connect via `mcp.NewInMemoryClient(principal)` using the official Go MCP SDK's `mcp.NewInMemoryTransports()`, executing the identical tool handlers and `Principal` context injection as `/mcp` over HTTP. Signature and usage example will be updated here at Milestone M2.
