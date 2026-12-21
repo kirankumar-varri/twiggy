@@ -20,6 +20,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  contracts:
+    name: MCP Contract Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate MCP tool contracts
+        run: node scripts/validate_contracts.mjs
+
   backend:
     name: Go Lint, Test (-race), Vulncheck & gqlgen Drift
     runs-on: ubuntu-latest
@@ -42,6 +53,7 @@ jobs:
       EVAL_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
+      # TEMPORARY GUARD: remove check_go and all steps.check_go.outputs.present conditions after Milestone 2 so backend CI fails closed.
       - name: Check Go module exists
         id: check_go
         run: |
@@ -90,6 +102,7 @@ jobs:
         working-directory: mobile
     steps:
       - uses: actions/checkout@v4
+      # TEMPORARY GUARD: remove check_mobile and all steps.check_mobile.outputs.present conditions after Milestone 2 so mobile CI fails closed.
       - name: Check mobile package.json exists
         id: check_mobile
         working-directory: .
