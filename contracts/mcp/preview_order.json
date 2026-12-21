@@ -16,7 +16,8 @@
         ],
         "maxLength": 64
       }
-    }
+    },
+    "additionalProperties": false
   },
   "outputSchema": {
     "type": "object",
