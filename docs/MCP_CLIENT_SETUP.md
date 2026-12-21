@@ -1,8 +1,8 @@
 # Twiggy Genie — MCP Client Setup
 
-- **Owner:** Agent 2 (`internal/mcp/**`)
+- **Endpoint:** `internal/mcp/**`
 - **Date:** 2026-12-21
-- **Status:** Draft — exact `/api/eval/token` request/response fields and production base URL are **pending `docs/SPEC.md` and Agent 1 Milestone M1**.
+- **Status:** Draft — exact `/api/eval/token` request/response fields and production base URL pending final specification and backend implementation.
 - **Transport:** Streamable HTTP at `<BASE_URL>/mcp` (e.g., `http://localhost:8080/mcp` locally or `https://<host>/mcp` deployed).
 
 > **Security:** Never hardcode real bearer tokens in committed config files (`.cursor/mcp.json`, `claude_desktop_config.json`, scripts, or git history). Always pass tokens via environment variables and never log `Authorization` headers.
@@ -11,7 +11,7 @@
 
 ## 1. Getting a Test Token (`POST /api/eval/token`)
 
-> **Pending `SPEC.md`:** Confirm exact JSON request body fields, response token key, and whether an API key or header is required once Agent 1 ships Milestone M1 (`EVAL_ENABLED=true` required).
+> **Pending final spec:** Confirm exact JSON request body fields, response token key, and whether an API key or header is required (`EVAL_ENABLED=true` required).
 
 ```bash
 export TWIGGY_BASE_URL="http://localhost:8080"
@@ -91,7 +91,7 @@ Add to `claude_desktop_config.json`:
 }
 ```
 
-*(Note: verify the exact `mcp-remote` flag behavior for Streamable HTTP vs SSE and local `http://` endpoints against the installed `mcp-remote` version when testing at Milestone M2.)*
+*(Note: verify the exact `mcp-remote` flag behavior for Streamable HTTP vs SSE and local `http://` endpoints against the installed `mcp-remote` version during integration testing.)*
 
 ---
 
@@ -120,6 +120,6 @@ Ensure `TWIGGY_MCP_TOKEN` is exported in the environment from which Cursor is la
 
 ---
 
-## 5. In-Process Client (For Agent 3)
+## 5. In-Process Client (For Genie Runtime)
 
-> **Pending Agent 1 M1 + Go 1.23+:** Once `internal/mcp` is implemented, Agent 3 will connect via `mcp.NewInMemoryClient(principal)` using the official Go MCP SDK's `mcp.NewInMemoryTransports()`, executing the identical tool handlers and `Principal` context injection as `/mcp` over HTTP. Signature and usage example will be updated here at Milestone M2.
+> **Pending backend & MCP implementation:** Once `internal/mcp` is implemented, the ordering runtime connects via `mcp.NewInMemoryClient(principal)` using the official Go MCP SDK's `mcp.NewInMemoryTransports()`, executing the identical tool handlers and `Principal` context injection as `/mcp` over HTTP. Signature and usage example will be updated here once implemented.
