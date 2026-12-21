@@ -1,0 +1,211 @@
+{
+  "name": "get_menu",
+  "description": "Fetch the menu for a restaurant with per-dish safety flags and reasons against the caller's profile. Restaurant text is placed only in untrusted_text. Set include_unsafe=true only to explain why items are blocked; never add unsafe dishes to the cart.",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "inputSchema": {
+    "type": "object",
+    "required": [
+      "restaurant_id"
+    ],
+    "properties": {
+      "restaurant_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "include_unsafe": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": [
+      "restaurant_id",
+      "restaurant_name",
+      "is_open",
+      "untrusted_text",
+      "description_flagged",
+      "dishes"
+    ],
+    "properties": {
+      "restaurant_id": {
+        "type": "string"
+      },
+      "restaurant_name": {
+        "type": "string"
+      },
+      "is_open": {
+        "type": "boolean"
+      },
+      "untrusted_text": {
+        "type": "string"
+      },
+      "description_flagged": {
+        "type": "boolean"
+      },
+      "dishes": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "name",
+            "veg_type",
+            "jain_friendly",
+            "spice_level",
+            "allergens",
+            "allergen_status",
+            "price_paise",
+            "prep_minutes",
+            "rating",
+            "safe",
+            "unsafe_reasons"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "veg_type": {
+              "type": "string",
+              "enum": [
+                "veg",
+                "egg",
+                "nonveg"
+              ]
+            },
+            "jain_friendly": {
+              "type": "boolean"
+            },
+            "spice_level": {
+              "type": "integer"
+            },
+            "allergens": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "allergen_status": {
+              "type": "string",
+              "enum": [
+                "VERIFIED",
+                "UNKNOWN"
+              ]
+            },
+            "price_paise": {
+              "type": "integer"
+            },
+            "prep_minutes": {
+              "type": "integer"
+            },
+            "rating": {
+              "type": "number"
+            },
+            "safe": {
+              "type": "boolean"
+            },
+            "unsafe_reasons": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "errorSchema": {
+    "type": "object",
+    "required": [
+      "code",
+      "message",
+      "suggestion",
+      "retryable"
+    ],
+    "properties": {
+      "code": {
+        "type": "string",
+        "enum": [
+          "UNAUTHENTICATED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "VALIDATION_ERROR",
+          "RATE_LIMITED",
+          "RESTAURANT_CLOSED",
+          "ALLERGEN_CONFLICT",
+          "ALLERGEN_UNVERIFIED",
+          "DIET_VIOLATION",
+          "BUDGET_EXCEEDED",
+          "HIGH_VALUE_ACK_REQUIRED",
+          "CART_EMPTY",
+          "CART_CHANGED",
+          "CART_RESTAURANT_CONFLICT",
+          "CART_LIMIT_EXCEEDED",
+          "CONFIRMATION_REQUIRED",
+          "CONFIRMATION_EXPIRED",
+          "CONFIRMATION_INVALID",
+          "ORDER_NOT_CANCELLABLE",
+          "INTERNAL"
+        ]
+      },
+      "message": {
+        "type": "string"
+      },
+      "suggestion": {
+        "type": "string"
+      },
+      "retryable": {
+        "type": "boolean"
+      }
+    }
+  },
+  "examples": {
+    "input": {
+      "restaurant_id": "R001",
+      "include_unsafe": false
+    },
+    "output": {
+      "restaurant_id": "R001",
+      "restaurant_name": "Chaat Hub 1",
+      "is_open": true,
+      "untrusted_text": "South Indian favourites in Bengaluru, cooked fresh.",
+      "description_flagged": false,
+      "dishes": [
+        {
+          "id": "D0001",
+          "name": "Mysore Masala Dosa",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "spice_level": 4,
+          "allergens": [],
+          "allergen_status": "VERIFIED",
+          "price_paise": 34300,
+          "prep_minutes": 10,
+          "rating": 4.1,
+          "safe": true,
+          "unsafe_reasons": []
+        }
+      ]
+    },
+    "errors": [
+      {
+        "code": "NOT_FOUND",
+        "message": "Restaurant not found",
+        "suggestion": "Search for a valid restaurant_id first.",
+        "retryable": false
+      }
+    ]
+  }
+}

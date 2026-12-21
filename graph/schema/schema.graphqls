@@ -1,0 +1,284 @@
+scalar Time
+
+directive @auth on FIELD_DEFINITION
+
+enum Diet {
+  VEG
+  JAIN
+  EGG
+  NONVEG
+}
+
+enum ApprovalMode {
+  EXPLICIT_APP
+  PREVIEW_ID_ONLY
+}
+
+enum AllergenStatus {
+  VERIFIED
+  UNKNOWN
+}
+
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  PREPARING
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum ErrorCode {
+  UNAUTHENTICATED
+  FORBIDDEN
+  NOT_FOUND
+  VALIDATION_ERROR
+  RATE_LIMITED
+  RESTAURANT_CLOSED
+  ALLERGEN_CONFLICT
+  ALLERGEN_UNVERIFIED
+  DIET_VIOLATION
+  BUDGET_EXCEEDED
+  HIGH_VALUE_ACK_REQUIRED
+  CART_EMPTY
+  CART_CHANGED
+  CART_RESTAURANT_CONFLICT
+  CART_LIMIT_EXCEEDED
+  CONFIRMATION_REQUIRED
+  CONFIRMATION_EXPIRED
+  CONFIRMATION_INVALID
+  ORDER_NOT_CANCELLABLE
+  INTERNAL
+}
+
+type DomainError {
+  code: ErrorCode!
+  message: String!
+  suggestion: String!
+  retryable: Boolean!
+}
+
+type PolicyViolation {
+  code: ErrorCode!
+  message: String!
+  reasons: [String!]!
+  suggestion: String!
+}
+
+type User {
+  id: ID!
+  email: String!
+  name: String!
+  diet: Diet!
+  allergens: [String!]!
+  city: String!
+  budgetPaise: Int
+  approvalMode: ApprovalMode!
+  createdAt: Time!
+}
+
+type AuthPayload {
+  token: String!
+  refreshToken: String!
+  expiresAt: Time!
+  user: User!
+}
+
+type Address {
+  id: ID!
+  label: String!
+  line1: String!
+  city: String!
+  lat: Float
+  lng: Float
+  isDefault: Boolean!
+}
+
+type Restaurant {
+  id: ID!
+  name: String!
+  city: String!
+  cuisine: String!
+  untrustedDescription: String!
+  descriptionFlagged: Boolean!
+  rating: Float!
+  openHours: String!
+  isOpen: Boolean!
+  priceBand: Int!
+  etaMinutes: Int!
+  etaBasis: String!
+}
+
+type Dish {
+  id: ID!
+  restaurantId: ID!
+  name: String!
+  vegType: String!
+  jainFriendly: Boolean!
+  spiceLevel: Int!
+  allergens: [String!]!
+  allergenStatus: AllergenStatus!
+  pricePaise: Int!
+  prepMinutes: Int!
+  rating: Float!
+  safe: Boolean!
+  unsafeReasons: [String!]!
+}
+
+type Menu {
+  restaurant: Restaurant!
+  dishes: [Dish!]!
+}
+
+type CartItem {
+  dishId: ID!
+  name: String!
+  quantity: Int!
+  unitPricePaise: Int!
+  lineTotalPaise: Int!
+  safe: Boolean!
+  unsafeReasons: [String!]!
+}
+
+type PriceBreakdown {
+  itemsSubtotalPaise: Int!
+  packagingFeePaise: Int!
+  deliveryFeePaise: Int!
+  taxPaise: Int!
+  discountPaise: Int!
+  payableTotalPaise: Int!
+}
+
+type Cart {
+  id: ID!
+  restaurantId: ID
+  restaurantName: String
+  restaurantOpen: Boolean!
+  revision: Int!
+  items: [CartItem!]!
+  pricing: PriceBreakdown!
+}
+
+type OrderPreview {
+  confirmationId: ID!
+  cartId: ID!
+  cartRevision: Int!
+  restaurantId: ID!
+  restaurantName: String!
+  addressLabel: String!
+  items: [CartItem!]!
+  pricing: PriceBreakdown!
+  etaMinutes: Int!
+  etaBasis: String!
+  highValue: Boolean!
+  state: String!
+  expiresAt: Time!
+}
+
+type OrderEvent {
+  status: OrderStatus!
+  note: String!
+  occurredAt: Time!
+}
+
+type Order {
+  id: ID!
+  restaurantId: ID!
+  restaurantName: String!
+  status: OrderStatus!
+  items: [CartItem!]!
+  pricing: PriceBreakdown!
+  etaMinutes: Int!
+  etaBasis: String!
+  cancellable: Boolean!
+  replayed: Boolean!
+  events: [OrderEvent!]!
+  createdAt: Time!
+}
+
+type PersonalAccessToken {
+  id: ID!
+  name: String!
+  scopes: [String!]!
+  lastUsedAt: Time
+  revokedAt: Time
+  createdAt: Time!
+}
+
+type CreatedToken {
+  token: PersonalAccessToken!
+  secret: String!
+}
+
+input SearchRestaurantsInput {
+  query: String
+  city: String
+  cuisine: String
+  vegOnly: Boolean
+  jainOnly: Boolean
+  maxPricePaise: Int
+  minRating: Float
+  maxEtaMinutes: Int
+  openOnly: Boolean
+  minSpiceLevel: Int
+  limit: Int
+}
+
+input UpdateProfileInput {
+  name: String
+  diet: Diet
+  allergens: [String!]
+  city: String
+  budgetPaise: Int
+}
+
+input AddressInput {
+  label: String!
+  line1: String!
+  city: String!
+  lat: Float
+  lng: Float
+  isDefault: Boolean
+}
+
+union AddToCartResult = Cart | PolicyViolation
+union UpdateCartItemResult = Cart | PolicyViolation
+union PreviewOrderResult = OrderPreview | PolicyViolation
+union PlaceOrderResult = Order | PolicyViolation
+union ApproveOrderResult = OrderPreview | DomainError
+union CancelOrderResult = Order | DomainError
+
+type Query {
+  me: User! @auth
+  addresses: [Address!]! @auth
+  searchRestaurants(input: SearchRestaurantsInput): [Restaurant!]! @auth
+  menu(restaurantId: ID!, includeUnsafe: Boolean): Menu! @auth
+  cart: Cart! @auth
+  orders(limit: Int): [Order!]! @auth
+  order(id: ID!): Order @auth
+  personalAccessTokens: [PersonalAccessToken!]! @auth
+}
+
+type Mutation {
+  signUp(email: String!, password: String!, name: String!, city: String!): AuthPayload!
+  signIn(email: String!, password: String!): AuthPayload!
+  refreshSession(refreshToken: String!): AuthPayload!
+  signOut: Boolean! @auth
+
+  updateProfile(input: UpdateProfileInput!): User! @auth
+  setApprovalMode(mode: ApprovalMode!): User! @auth
+  upsertAddress(id: ID, input: AddressInput!): Address! @auth
+  deleteAddress(id: ID!): Boolean! @auth
+
+  addToCart(dishId: ID!, quantity: Int!): AddToCartResult! @auth
+  updateCartItem(dishId: ID!, quantity: Int!): UpdateCartItemResult! @auth
+  clearCart: Cart! @auth
+
+  previewOrder(addressId: ID): PreviewOrderResult! @auth
+  approveOrder(confirmationId: ID!, acknowledgeHighValue: Boolean): ApproveOrderResult! @auth
+  placeOrder(confirmationId: ID!, acknowledgeHighValue: Boolean): PlaceOrderResult! @auth
+  cancelOrder(orderId: ID!): CancelOrderResult! @auth
+
+  createPersonalAccessToken(name: String!, scopes: [String!]): CreatedToken! @auth
+  revokePersonalAccessToken(id: ID!): Boolean! @auth
+}

@@ -1,0 +1,206 @@
+{
+  "name": "track_order",
+  "description": "Fetch the current simulated lifecycle status, timeline events, ETA, and cancellability for an order owned by the caller.",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "inputSchema": {
+    "type": "object",
+    "required": [
+      "order_id"
+    ],
+    "properties": {
+      "order_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": [
+      "order_id",
+      "restaurant_id",
+      "restaurant_name",
+      "status",
+      "eta_minutes",
+      "eta_basis",
+      "cancellable",
+      "events",
+      "pricing"
+    ],
+    "properties": {
+      "order_id": {
+        "type": "string"
+      },
+      "restaurant_id": {
+        "type": "string"
+      },
+      "restaurant_name": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "PLACED",
+          "ACCEPTED",
+          "PREPARING",
+          "OUT_FOR_DELIVERY",
+          "DELIVERED",
+          "CANCELLED"
+        ]
+      },
+      "eta_minutes": {
+        "type": "integer"
+      },
+      "eta_basis": {
+        "type": "string",
+        "enum": [
+          "address_coords",
+          "city_fallback"
+        ]
+      },
+      "cancellable": {
+        "type": "boolean"
+      },
+      "events": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "status",
+            "note",
+            "occurred_at"
+          ],
+          "properties": {
+            "status": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            },
+            "occurred_at": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "pricing": {
+        "type": "object",
+        "required": [
+          "items_subtotal_paise",
+          "packaging_fee_paise",
+          "delivery_fee_paise",
+          "tax_paise",
+          "discount_paise",
+          "payable_total_paise"
+        ],
+        "properties": {
+          "items_subtotal_paise": {
+            "type": "integer"
+          },
+          "packaging_fee_paise": {
+            "type": "integer"
+          },
+          "delivery_fee_paise": {
+            "type": "integer"
+          },
+          "tax_paise": {
+            "type": "integer"
+          },
+          "discount_paise": {
+            "type": "integer"
+          },
+          "payable_total_paise": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  },
+  "errorSchema": {
+    "type": "object",
+    "required": [
+      "code",
+      "message",
+      "suggestion",
+      "retryable"
+    ],
+    "properties": {
+      "code": {
+        "type": "string",
+        "enum": [
+          "UNAUTHENTICATED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "VALIDATION_ERROR",
+          "RATE_LIMITED",
+          "RESTAURANT_CLOSED",
+          "ALLERGEN_CONFLICT",
+          "ALLERGEN_UNVERIFIED",
+          "DIET_VIOLATION",
+          "BUDGET_EXCEEDED",
+          "HIGH_VALUE_ACK_REQUIRED",
+          "CART_EMPTY",
+          "CART_CHANGED",
+          "CART_RESTAURANT_CONFLICT",
+          "CART_LIMIT_EXCEEDED",
+          "CONFIRMATION_REQUIRED",
+          "CONFIRMATION_EXPIRED",
+          "CONFIRMATION_INVALID",
+          "ORDER_NOT_CANCELLABLE",
+          "INTERNAL"
+        ]
+      },
+      "message": {
+        "type": "string"
+      },
+      "suggestion": {
+        "type": "string"
+      },
+      "retryable": {
+        "type": "boolean"
+      }
+    }
+  },
+  "examples": {
+    "input": {
+      "order_id": "ord-123"
+    },
+    "output": {
+      "order_id": "ord-123",
+      "restaurant_id": "R001",
+      "restaurant_name": "Chaat Hub 1",
+      "status": "PREPARING",
+      "eta_minutes": 20,
+      "eta_basis": "city_fallback",
+      "cancellable": true,
+      "events": [
+        {
+          "status": "PLACED",
+          "note": "Order received",
+          "occurred_at": "2026-12-21T15:26:00Z"
+        }
+      ],
+      "pricing": {
+        "items_subtotal_paise": 34300,
+        "packaging_fee_paise": 2000,
+        "delivery_fee_paise": 3000,
+        "tax_paise": 1715,
+        "discount_paise": 0,
+        "payable_total_paise": 41015
+      }
+    },
+    "errors": [
+      {
+        "code": "NOT_FOUND",
+        "message": "Order not found",
+        "suggestion": "Verify the order_id belongs to this account.",
+        "retryable": false
+      }
+    ]
+  }
+}

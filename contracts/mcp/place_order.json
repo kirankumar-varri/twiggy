@@ -1,0 +1,264 @@
+{
+  "name": "place_order",
+  "description": "Place a simulated order consuming a valid confirmation_id. NEVER call place_order until the user has explicitly approved the preview (orders > INR 2000 also require acknowledge_high_value=true). On CONFIRMATION_EXPIRED or CART_CHANGED call preview_order again and ask for fresh approval.",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true
+  },
+  "inputSchema": {
+    "type": "object",
+    "required": [
+      "confirmation_id"
+    ],
+    "properties": {
+      "confirmation_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "acknowledge_high_value": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": [
+      "order_id",
+      "restaurant_id",
+      "restaurant_name",
+      "status",
+      "items",
+      "pricing",
+      "eta_minutes",
+      "eta_basis",
+      "cancellable",
+      "replayed",
+      "created_at"
+    ],
+    "properties": {
+      "order_id": {
+        "type": "string"
+      },
+      "restaurant_id": {
+        "type": "string"
+      },
+      "restaurant_name": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "PLACED",
+          "ACCEPTED",
+          "PREPARING",
+          "OUT_FOR_DELIVERY",
+          "DELIVERED",
+          "CANCELLED"
+        ]
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "dish_id",
+            "name",
+            "quantity",
+            "unit_price_paise",
+            "line_total_paise",
+            "safe",
+            "unsafe_reasons"
+          ],
+          "properties": {
+            "dish_id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "quantity": {
+              "type": "integer"
+            },
+            "unit_price_paise": {
+              "type": "integer"
+            },
+            "line_total_paise": {
+              "type": "integer"
+            },
+            "safe": {
+              "type": "boolean"
+            },
+            "unsafe_reasons": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "pricing": {
+        "type": "object",
+        "required": [
+          "items_subtotal_paise",
+          "packaging_fee_paise",
+          "delivery_fee_paise",
+          "tax_paise",
+          "discount_paise",
+          "payable_total_paise"
+        ],
+        "properties": {
+          "items_subtotal_paise": {
+            "type": "integer"
+          },
+          "packaging_fee_paise": {
+            "type": "integer"
+          },
+          "delivery_fee_paise": {
+            "type": "integer"
+          },
+          "tax_paise": {
+            "type": "integer"
+          },
+          "discount_paise": {
+            "type": "integer"
+          },
+          "payable_total_paise": {
+            "type": "integer"
+          }
+        }
+      },
+      "eta_minutes": {
+        "type": "integer"
+      },
+      "eta_basis": {
+        "type": "string",
+        "enum": [
+          "address_coords",
+          "city_fallback"
+        ]
+      },
+      "cancellable": {
+        "type": "boolean"
+      },
+      "replayed": {
+        "type": "boolean"
+      },
+      "created_at": {
+        "type": "string"
+      }
+    }
+  },
+  "errorSchema": {
+    "type": "object",
+    "required": [
+      "code",
+      "message",
+      "suggestion",
+      "retryable"
+    ],
+    "properties": {
+      "code": {
+        "type": "string",
+        "enum": [
+          "UNAUTHENTICATED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "VALIDATION_ERROR",
+          "RATE_LIMITED",
+          "RESTAURANT_CLOSED",
+          "ALLERGEN_CONFLICT",
+          "ALLERGEN_UNVERIFIED",
+          "DIET_VIOLATION",
+          "BUDGET_EXCEEDED",
+          "HIGH_VALUE_ACK_REQUIRED",
+          "CART_EMPTY",
+          "CART_CHANGED",
+          "CART_RESTAURANT_CONFLICT",
+          "CART_LIMIT_EXCEEDED",
+          "CONFIRMATION_REQUIRED",
+          "CONFIRMATION_EXPIRED",
+          "CONFIRMATION_INVALID",
+          "ORDER_NOT_CANCELLABLE",
+          "INTERNAL"
+        ]
+      },
+      "message": {
+        "type": "string"
+      },
+      "suggestion": {
+        "type": "string"
+      },
+      "retryable": {
+        "type": "boolean"
+      }
+    }
+  },
+  "examples": {
+    "input": {
+      "confirmation_id": "conf-123",
+      "acknowledge_high_value": false
+    },
+    "output": {
+      "order_id": "ord-123",
+      "restaurant_id": "R001",
+      "restaurant_name": "Chaat Hub 1",
+      "status": "PLACED",
+      "items": [
+        {
+          "dish_id": "D0001",
+          "name": "Mysore Masala Dosa",
+          "quantity": 1,
+          "unit_price_paise": 34300,
+          "line_total_paise": 34300,
+          "safe": true,
+          "unsafe_reasons": []
+        }
+      ],
+      "pricing": {
+        "items_subtotal_paise": 34300,
+        "packaging_fee_paise": 2000,
+        "delivery_fee_paise": 3000,
+        "tax_paise": 1715,
+        "discount_paise": 0,
+        "payable_total_paise": 41015
+      },
+      "eta_minutes": 25,
+      "eta_basis": "city_fallback",
+      "cancellable": true,
+      "replayed": false,
+      "created_at": "2026-12-21T15:26:00Z"
+    },
+    "errors": [
+      {
+        "code": "CONFIRMATION_REQUIRED",
+        "message": "Preview has not been approved",
+        "suggestion": "Ask the user to approve the preview first.",
+        "retryable": false
+      },
+      {
+        "code": "CONFIRMATION_EXPIRED",
+        "message": "Order preview has expired",
+        "suggestion": "Call preview_order again and request approval.",
+        "retryable": false
+      },
+      {
+        "code": "CART_CHANGED",
+        "message": "Cart changed after preview",
+        "suggestion": "Call preview_order again for the updated cart.",
+        "retryable": false
+      },
+      {
+        "code": "HIGH_VALUE_ACK_REQUIRED",
+        "message": "Order exceeds INR 2000 and requires acknowledgment",
+        "suggestion": "Ask for a second explicit confirmation before retrying.",
+        "retryable": false
+      }
+    ]
+  }
+}
