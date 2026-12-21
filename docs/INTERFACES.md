@@ -86,16 +86,25 @@ type Authenticator interface {
 - `ValidateQuery(query string, cfg GuardConfig) (Analysis, error)` — pure-stdlib lexer enforcing depth `<= 8`, complexity `<= 100`, `limit <= 50`, and body size `<= 64 KiB`.
 - `MaskError(err error) MaskedError` — preserves canonical `domain.DomainError` fields and masks unexpected/DB errors to `INTERNAL`.
 
-## 6. Live-DB / External Dependency Wiring Notes
+## 6. Live PostgreSQL, `argon2id`, and `gqlgen` Wiring
 
-When enabling PostgreSQL, `argon2id`, and `gqlgen` in a single coordinated `go.mod` update:
+The following constructors are implemented and verified against PostgreSQL 16 (`pgx/v5`), `argon2id` (`golang.org/x/crypto/argon2`), and `gqlgen`:
 
-1. **Password hashing (`internal/auth.PasswordHasher`):** Replace `IteratedHMACSHA256Hasher` with an `argon2id` implementation (`golang.org/x/crypto/argon2`, PHC format `$argon2id$v=19$m=65536,t=3,p=2$...`) implementing `Hash(string)` and `Verify(string, string)`.
-2. **PostgreSQL (`db/migrations/0001_init.sql`):** Implement `pgx/v5` repositories matching `auth.MemoryStore`, `approval.Service`, and `commerce.MemoryStore`.
-   - Use parameterized SQL exclusively (`$1, $2, ...`).
-   - Run `approval.Consume` inside a single `BEGIN ... COMMIT` transaction using:
-     `UPDATE approvals SET state='CONSUMED', consumed_order_id=$1, consumed_at=NOW() WHERE id=$2 AND user_id=$3 AND state='APPROVED' AND expires_at > NOW() RETURNING ...`
-     with a follow-up `SELECT consumed_order_id` for idempotent replay handling.
-   - Insert `orders`, `order_events`, clear `cart_items`, and append `audit_log` inside the same transaction.
-3. **GraphQL (`gqlgen`):** Wire generated resolvers in `graph/resolver` as thin adapters calling `commerce.Engine` and `auth.MemoryStore`, registering `graphql.ValidateQuery` as a request middleware and `graphql.MaskError` as the error presenter.
-4. **Catalog seed (`cmd/seed`):** Add a `-dsn` flag invoking the `pgx` upsert repository with `ON CONFLICT (id) DO UPDATE` so seeding remains idempotent against PostgreSQL.
+1. **Database & Migrations (`internal/platform`):**
+   - `platform.OpenDB(ctx context.Context, dsn string) (*pgxpool.Pool, error)` — reads DSN from caller (`DATABASE_URL` in app config, `TEST_DATABASE_URL` in tests), configures Neon/PgBouncer-safe pooling (`MaxConns: 5`, `MinConns: 0`, `pgx.QueryExecModeSimpleProtocol`, zero session advisory locks).
+   - `platform.RunMigrations(ctx context.Context, pool *pgxpool.Pool, dir string) ([]string, error)` — idempotently applies `db/migrations/*.sql` tracked in `schema_migrations`.
+   - `platform.MapPGError(err error) *domain.DomainError` — maps SQLSTATE / `pgx` errors to canonical `domain.DomainError` without leaking raw `pgconn.PgError` messages or constraint names.
+2. **Password hashing (`internal/auth`):**
+   - `auth.NewArgon2Hasher() PasswordHasher` — PHC-format `argon2id` (`$argon2id$v=19$m=65536,t=3,p=2$...`) with constant-time verification. `auth.NewPasswordHasher()` returns `NewArgon2Hasher()` by default.
+   - `auth.NewPostgresStore(pool *pgxpool.Pool, hasher PasswordHasher) *PostgresStore` — parameterized SQL backing `users`, `sessions`, `personal_access_tokens`, and `audit_log` (SHA-256 hex token digests only).
+3. **Single-use approvals (`internal/approval`):**
+   - `approval.NewPostgresService(pool *pgxpool.Pool) *PostgresService` — single-transaction `ConsumeTx` using row lock + conditional `UPDATE approvals SET state='CONSUMED', consumed_order_id=$1, consumed_at=NOW() WHERE id=$2 AND user_id=$3 AND state='APPROVED' AND expires_at > NOW()` (plus `PENDING` only in `preview_id_only` mode) and `SELECT consumed_order_id` idempotent replay.
+4. **Commerce (`internal/commerce`):**
+   - `commerce.NewPostgresStore(pool *pgxpool.Pool, approvals *approval.PostgresService, simSpeed float64) *PostgresStore` — implements `commerce.Service` plus app/GraphQL/seed methods (`ApproveOrder`, `UpdateCartItem`, `ClearCart`, `ListOrders`, `GetUser`, `UpdateProfile`, `ListAddresses`, `UpsertAddress`, `DeleteAddress`, `UpsertRestaurant`, `UpsertDish`, `UpsertIngestFinding`).
+5. **GraphQL (`graph/resolver`):**
+   - `resolver.NewResolver(c CommerceAPI, a AuthAPI) *Resolver` — thin resolvers with zero business logic.
+   - `resolver.NewExecutableHandler(c CommerceAPI, a AuthAPI, authenticator auth.Authenticator, guardCfg graphql.GuardConfig) http.Handler` — mounts `gqlgen` with `@auth` directive enforcement, `internal/graphql.ValidateQuery` (depth/complexity/page-limit/body-size), and `internal/graphql.MaskError`.
+   - Auth adapters: `resolver.PostgresAuthAdapter{Store: pgAuthStore}` and `resolver.MemoryAuthAdapter{Store: memAuthStore}`.
+6. **Catalog seed (`cmd/seed`):**
+   - Flags: `-data <dir>` (default `DATA_DIR` or `data/twiggy_genie_v1`), `-dsn <url>` (default `DATABASE_URL`), `-migrations <dir>` (default `db/migrations`).
+   - Uses `ON CONFLICT (id) DO UPDATE` via `LoadDatasetInto(ctx, dataDir, pgStore)` for idempotent seeding against PostgreSQL.

@@ -186,6 +186,47 @@ func (s *MemoryStore) SignIn(email, password string) (SessionPayload, error) {
 	return payload, nil
 }
 
+// RefreshSession rotates a valid refresh token and issues a new session pair.
+func (s *MemoryStore) RefreshSession(refreshToken string) (SessionPayload, error) {
+	refreshToken = strings.TrimSpace(refreshToken)
+	if refreshToken == "" || !IsValidTokenPrefix(refreshToken) {
+		return SessionPayload{}, domain.NewError(domain.ErrUnauthenticated, "invalid refresh token")
+	}
+	refHash := HashToken(refreshToken)
+	s.mu.Lock()
+	tokID, ok := s.refreshHash[refHash]
+	if !ok {
+		s.mu.Unlock()
+		return SessionPayload{}, domain.NewError(domain.ErrUnauthenticated, "invalid refresh token")
+	}
+	tokHash, ok := s.tokensByID[tokID]
+	if !ok {
+		s.mu.Unlock()
+		return SessionPayload{}, domain.NewError(domain.ErrUnauthenticated, "invalid refresh token")
+	}
+	rec := s.tokensByHash[tokHash]
+	now := s.now().UTC()
+	if rec == nil || rec.RevokedAt != nil || (rec.ExpiresAt != nil && !now.Before(*rec.ExpiresAt)) {
+		s.mu.Unlock()
+		return SessionPayload{}, domain.NewError(domain.ErrUnauthenticated, "refresh token expired or revoked")
+	}
+	acc, ok := s.usersByID[rec.UserID]
+	if !ok || (acc.expiresAt != nil && !now.Before(*acc.expiresAt)) {
+		s.mu.Unlock()
+		return SessionPayload{}, domain.NewError(domain.ErrUnauthenticated, "account not found or expired")
+	}
+	// Rotate: revoke old session and delete old refresh mapping.
+	rec.RevokedAt = &now
+	delete(s.refreshHash, refHash)
+	payload, err := s.issueSessionLocked(acc.user, now)
+	s.mu.Unlock()
+	if err != nil {
+		return SessionPayload{}, err
+	}
+	s.writeAudit(acc.user.ID, "auth.refresh", "user", acc.user.ID, "ok", nil)
+	return payload, nil
+}
+
 // CreatePAT issues a personal access token scoped to the caller.
 func (s *MemoryStore) CreatePAT(userID, name string, scopes []string, ttl time.Duration) (TokenMeta, string, error) {
 	name = strings.TrimSpace(name)

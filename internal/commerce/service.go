@@ -724,6 +724,63 @@ func (e *Engine) UpsertAddress(_ context.Context, p auth.Principal, addr domain.
 	return addr, nil
 }
 
+// GetUser returns the caller's profile.
+func (e *Engine) GetUser(_ context.Context, p auth.Principal) (domain.User, error) {
+	if p.UserID == "" {
+		return domain.User{}, domain.NewError(domain.ErrUnauthenticated, "authentication required")
+	}
+	u, ok := e.store.GetUser(p.UserID)
+	if !ok {
+		return domain.User{}, domain.NewError(domain.ErrNotFound, "user not found")
+	}
+	return u, nil
+}
+
+// ListAddresses returns all saved delivery addresses scoped to the caller.
+func (e *Engine) ListAddresses(_ context.Context, p auth.Principal) ([]domain.Address, error) {
+	if p.UserID == "" {
+		return nil, domain.NewError(domain.ErrUnauthenticated, "authentication required")
+	}
+	e.store.mu.RLock()
+	defer e.store.mu.RUnlock()
+	addrs := e.store.addresses[p.UserID]
+	out := make([]domain.Address, 0, len(addrs))
+	for _, a := range addrs {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].IsDefault != out[j].IsDefault {
+			return out[i].IsDefault
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// DeleteAddress removes a saved delivery address owned by the caller.
+func (e *Engine) DeleteAddress(_ context.Context, p auth.Principal, id string) error {
+	if p.UserID == "" {
+		return domain.NewError(domain.ErrUnauthenticated, "authentication required")
+	}
+	e.store.mu.Lock()
+	defer e.store.mu.Unlock()
+	addrs := e.store.addresses[p.UserID]
+	if _, ok := addrs[id]; !ok {
+		return domain.NewError(domain.ErrNotFound, "address not found")
+	}
+	delete(addrs, id)
+	return nil
+}
+
+// GetRestaurant returns a single restaurant by ID.
+func (e *Engine) GetRestaurant(_ context.Context, id string) (domain.Restaurant, error) {
+	r, ok := e.store.GetRestaurant(id)
+	if !ok {
+		return domain.Restaurant{}, domain.NewError(domain.ErrNotFound, "restaurant not found")
+	}
+	return r, nil
+}
+
 func (e *Engine) buildCartLocked(cart *storedCart, user domain.User) domain.Cart {
 	out := domain.Cart{
 		CartID:   cart.cartID,

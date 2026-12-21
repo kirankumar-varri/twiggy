@@ -85,8 +85,9 @@ func EvalTokenHandler(store *MemoryStore, cfg EvalTokenConfig) http.HandlerFunc 
 
 		var budgetPaise *int64
 		if req.BudgetINR != nil {
-			if *req.BudgetINR < 0 {
-				writeDomainError(w, domain.NewError(domain.ErrValidation, "budget_inr must be non-negative"))
+			const maxEvalBudgetINR int64 = 10_000_000 // INR 1 crore safety ceiling to prevent int64 overflow (AUD-012)
+			if *req.BudgetINR < 0 || *req.BudgetINR > maxEvalBudgetINR {
+				writeDomainError(w, domain.NewError(domain.ErrValidation, "budget_inr must be between 0 and 10000000"))
 				return
 			}
 			bp := (*req.BudgetINR) * int64(domain.PaisePerINR)
@@ -141,7 +142,7 @@ func BearerMiddleware(a Authenticator) func(http.Handler) http.Handler {
 				writeDomainError(w, domain.NewError(domain.ErrUnauthenticated, "invalid bearer token"))
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), principal)))
+			next.ServeHTTP(w, r.WithContext(WithRawToken(WithPrincipal(r.Context(), principal), raw)))
 		})
 	}
 }
