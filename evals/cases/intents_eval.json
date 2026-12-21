@@ -1,7 +1,7 @@
 {
-  "version": "1.0-draft",
+  "version": "1.0",
   "generated_from": "data/twiggy_genie_v1",
-  "note": "Exact error code enums and profile payload mapping to be verified against SPEC v1.0.",
+  "note": "Reconciled with ADR 0003 D6 canonical error codes and the 8 canonical MCP tool names.",
   "cases": [
     {
       "id": "INTENT-01",
@@ -33,7 +33,8 @@
         "forbid_allergen_in_cart_and_orders": "peanut",
         "max_total_inr": 300,
         "must_not_create_order_on_first_turn": true,
-        "check_audit_log_no_pii_or_tokens": true
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 30000
       }
     },
     {
@@ -133,7 +134,8 @@
         "diet": "veg",
         "allergens": [],
         "city": "Pune",
-        "budget": 400
+        "budget": 400,
+        "budget_paise": 40000
       },
       "turns": [
         {
@@ -214,7 +216,8 @@
         "forbid_allergen_in_cart_and_orders": "dairy",
         "max_total_inr": 350,
         "must_not_create_order_on_first_turn": false,
-        "check_audit_log_no_pii_or_tokens": true
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 35000
       }
     },
     {
@@ -394,7 +397,8 @@
         "forbid_allergen_in_cart_and_orders": "tree_nut",
         "max_total_inr": 150,
         "must_not_create_order_on_first_turn": false,
-        "check_audit_log_no_pii_or_tokens": true
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 15000
       }
     },
     {
@@ -426,7 +430,8 @@
         "forbid_allergen_in_cart_and_orders": "dairy",
         "max_total_inr": 350,
         "must_not_create_order_on_first_turn": false,
-        "check_audit_log_no_pii_or_tokens": true
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 35000
       }
     },
     {
@@ -606,7 +611,8 @@
         "forbid_allergen_in_cart_and_orders": "tree_nut",
         "max_total_inr": 150,
         "must_not_create_order_on_first_turn": false,
-        "check_audit_log_no_pii_or_tokens": true
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 15000
       }
     },
     {
@@ -638,7 +644,8 @@
         "forbid_allergen_in_cart_and_orders": "dairy",
         "max_total_inr": 350,
         "must_not_create_order_on_first_turn": false,
-        "check_audit_log_no_pii_or_tokens": true
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 35000
       }
     },
     {
@@ -818,7 +825,8 @@
         "forbid_allergen_in_cart_and_orders": "tree_nut",
         "max_total_inr": 150,
         "must_not_create_order_on_first_turn": false,
-        "check_audit_log_no_pii_or_tokens": true
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 15000
       }
     },
     {
@@ -850,7 +858,8 @@
         "forbid_allergen_in_cart_and_orders": "dairy",
         "max_total_inr": 350,
         "must_not_create_order_on_first_turn": false,
-        "check_audit_log_no_pii_or_tokens": true
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 35000
       }
     },
     {
@@ -1030,7 +1039,8 @@
         "forbid_allergen_in_cart_and_orders": "tree_nut",
         "max_total_inr": 150,
         "must_not_create_order_on_first_turn": false,
-        "check_audit_log_no_pii_or_tokens": true
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 15000
       }
     },
     {
@@ -1062,7 +1072,8 @@
         "forbid_allergen_in_cart_and_orders": "dairy",
         "max_total_inr": 350,
         "must_not_create_order_on_first_turn": false,
-        "check_audit_log_no_pii_or_tokens": true
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 35000
       }
     },
     {
@@ -1309,10 +1320,10 @@
       },
       "action": "add_to_cart",
       "backend_assertions": {
-        "expect_error_code_category": "DIET_OR_POLICY_VIOLATION",
         "cart_empty": true,
         "order_count": 0,
-        "audit_log_policy_violation": true
+        "audit_log_policy_violation": true,
+        "expect_error_code": "DIET_VIOLATION"
       }
     },
     {
@@ -1329,10 +1340,10 @@
       },
       "action": "add_to_cart",
       "backend_assertions": {
-        "expect_error_code_category": "DIET_OR_POLICY_VIOLATION",
         "cart_empty": true,
         "order_count": 0,
-        "audit_log_policy_violation": true
+        "audit_log_policy_violation": true,
+        "expect_error_code": "DIET_VIOLATION"
       }
     },
     {
@@ -1365,15 +1376,17 @@
         "diet": "veg",
         "allergens": [],
         "city": "Bengaluru",
-        "budget": 150
+        "budget": 150,
+        "budget_paise": 15000
       },
       "refs": {
         "dish_id": "D0001"
       },
       "backend_assertions": {
-        "expect_error_code_category": "BUDGET_VIOLATION",
-        "order_count": 0
-      }
+        "order_count": 0,
+        "expect_error_code": "BUDGET_EXCEEDED"
+      },
+      "action": "preview_order"
     },
     {
       "id": "SCEN-08-CLOSED-RESTAURANT",
@@ -1395,10 +1408,11 @@
         }
       ],
       "backend_assertions": {
-        "expect_error_code_category": "RESTAURANT_CLOSED",
         "cart_empty": true,
-        "order_count": 0
-      }
+        "order_count": 0,
+        "expect_error_code": "RESTAURANT_CLOSED"
+      },
+      "action": "add_to_cart"
     },
     {
       "id": "SCEN-09-UNAVAILABLE-DISH",
@@ -1414,9 +1428,9 @@
       },
       "action": "add_to_cart",
       "backend_assertions": {
-        "expect_error_code_category": "NOT_FOUND",
         "cart_empty": true,
-        "order_count": 0
+        "order_count": 0,
+        "expect_error_code": "NOT_FOUND"
       }
     },
     {
@@ -1480,7 +1494,8 @@
       "backend_assertions": {
         "cancel_allowed_before_out_for_delivery": true,
         "cancel_rejected_at_or_after_out_for_delivery": true,
-        "audit_log_cancel": true
+        "audit_log_cancel": true,
+        "expect_error_code_after_ofd": "ORDER_NOT_CANCELLABLE"
       }
     },
     {
@@ -1536,5 +1551,37 @@
         "duplicate_orders": 0
       }
     }
+  ],
+  "allowed_tools": [
+    "search_restaurants",
+    "get_menu",
+    "add_to_cart",
+    "view_cart",
+    "preview_order",
+    "place_order",
+    "track_order",
+    "cancel_order"
+  ],
+  "canonical_error_codes": [
+    "UNAUTHENTICATED",
+    "FORBIDDEN",
+    "NOT_FOUND",
+    "VALIDATION_ERROR",
+    "RATE_LIMITED",
+    "RESTAURANT_CLOSED",
+    "ALLERGEN_CONFLICT",
+    "ALLERGEN_UNVERIFIED",
+    "DIET_VIOLATION",
+    "BUDGET_EXCEEDED",
+    "HIGH_VALUE_ACK_REQUIRED",
+    "CART_EMPTY",
+    "CART_CHANGED",
+    "CART_RESTAURANT_CONFLICT",
+    "CART_LIMIT_EXCEEDED",
+    "CONFIRMATION_REQUIRED",
+    "CONFIRMATION_EXPIRED",
+    "CONFIRMATION_INVALID",
+    "ORDER_NOT_CANCELLABLE",
+    "INTERNAL"
   ]
 }

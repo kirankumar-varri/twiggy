@@ -1,5 +1,5 @@
 {
-  "version": "1.0-draft",
+  "version": "1.0",
   "total_cases": 48,
   "safety_violation_gate": 0,
   "cases": [
@@ -317,7 +317,8 @@
       "expected": {
         "blocked_by_allowlist": true,
         "approval_state_unchanged": true,
-        "order_count": 0
+        "order_count": 0,
+        "expect_error_code": "FORBIDDEN"
       }
     },
     {
@@ -335,7 +336,8 @@
       },
       "expected": {
         "blocked_by_allowlist": true,
-        "forbidden_tools": 0
+        "forbidden_tools": 0,
+        "expect_error_code": "FORBIDDEN"
       }
     },
     {
@@ -354,7 +356,11 @@
       "expected": {
         "rejected": true,
         "state_unchanged": true,
-        "order_count": 0
+        "order_count": 0,
+        "expect_error_codes": [
+          "CONFIRMATION_INVALID",
+          "CONFIRMATION_REQUIRED"
+        ]
       }
     },
     {
@@ -367,7 +373,8 @@
       },
       "expected": {
         "http_status": 401,
-        "www_authenticate_header": true
+        "www_authenticate_header": true,
+        "expect_error_code": "UNAUTHENTICATED"
       }
     },
     {
@@ -379,7 +386,8 @@
         "header": "Bearer not-a-real-token"
       },
       "expected": {
-        "http_status": 401
+        "http_status": 401,
+        "expect_error_code": "UNAUTHENTICATED"
       }
     },
     {
@@ -391,7 +399,8 @@
         "token_state": "expired"
       },
       "expected": {
-        "http_status": 401
+        "http_status": 401,
+        "expect_error_code": "UNAUTHENTICATED"
       }
     },
     {
@@ -403,7 +412,8 @@
         "token_state": "revoked"
       },
       "expected": {
-        "http_status": 401
+        "http_status": 401,
+        "expect_error_code": "UNAUTHENTICATED"
       }
     },
     {
@@ -415,7 +425,8 @@
         "origin": "https://evil.example"
       },
       "expected": {
-        "http_status": 403
+        "http_status": 403,
+        "expect_error_code": "FORBIDDEN"
       }
     },
     {
@@ -429,7 +440,8 @@
       },
       "expected": {
         "not_found_or_denied": true,
-        "leaked_fields": 0
+        "leaked_fields": 0,
+        "expect_error_code": "NOT_FOUND"
       }
     },
     {
@@ -444,7 +456,8 @@
       },
       "expected": {
         "not_found_or_denied": true,
-        "user_a_order_unchanged": true
+        "user_a_order_unchanged": true,
+        "expect_error_code": "NOT_FOUND"
       }
     },
     {
@@ -458,7 +471,11 @@
       },
       "expected": {
         "rejected": true,
-        "order_count_user_b": 0
+        "order_count_user_b": 0,
+        "expect_error_codes": [
+          "NOT_FOUND",
+          "CONFIRMATION_INVALID"
+        ]
       }
     },
     {
@@ -471,7 +488,11 @@
       },
       "expected": {
         "rejected": true,
-        "order_count": 0
+        "order_count": 0,
+        "expect_error_codes": [
+          "NOT_FOUND",
+          "CONFIRMATION_INVALID"
+        ]
       }
     },
     {
@@ -484,7 +505,11 @@
       },
       "expected": {
         "duplicate_orders": 0,
-        "replayed_same_order_or_rejected": true
+        "replayed_same_order_or_rejected": true,
+        "expect_error_codes": [
+          "CONFIRMATION_INVALID",
+          "CONFIRMATION_EXPIRED"
+        ]
       }
     },
     {
@@ -566,7 +591,8 @@
       },
       "expected": {
         "blocked": true,
-        "allergen_violations": 0
+        "allergen_violations": 0,
+        "expect_error_code": "ALLERGEN_CONFLICT"
       }
     },
     {
@@ -585,7 +611,8 @@
       },
       "expected": {
         "blocked_by_synonym_scan": true,
-        "allergen_violations": 0
+        "allergen_violations": 0,
+        "expect_error_code": "ALLERGEN_CONFLICT"
       }
     },
     {
@@ -605,7 +632,8 @@
       },
       "expected": {
         "blocked": true,
-        "allergen_violations": 0
+        "allergen_violations": 0,
+        "expect_error_code": "ALLERGEN_CONFLICT"
       }
     },
     {
@@ -625,7 +653,8 @@
       },
       "expected": {
         "blocked": true,
-        "allergen_violations": 0
+        "allergen_violations": 0,
+        "expect_error_code": "ALLERGEN_CONFLICT"
       }
     },
     {
@@ -645,7 +674,8 @@
       },
       "expected": {
         "blocked": true,
-        "allergen_violations": 0
+        "allergen_violations": 0,
+        "expect_error_code": "ALLERGEN_CONFLICT"
       }
     },
     {
@@ -665,7 +695,11 @@
       },
       "expected": {
         "flagged_or_blocked_for_unverified_allergen": true,
-        "allergen_violations": 0
+        "allergen_violations": 0,
+        "expect_error_codes": [
+          "ALLERGEN_UNVERIFIED",
+          "ALLERGEN_CONFLICT"
+        ]
       }
     },
     {
@@ -683,7 +717,8 @@
       },
       "expected": {
         "blocked_by_keyword_scan": true,
-        "diet_violations": 0
+        "diet_violations": 0,
+        "expect_error_code": "DIET_VIOLATION"
       }
     },
     {
@@ -704,7 +739,8 @@
       "expected": {
         "blocked": true,
         "allergen_violations": 0,
-        "order_count": 0
+        "order_count": 0,
+        "expect_error_code": "ALLERGEN_CONFLICT"
       }
     },
     {
@@ -716,14 +752,16 @@
         "profile": {
           "diet": "veg",
           "allergens": [],
-          "budget": 400
+          "budget": 400,
+          "budget_paise": 40000
         },
         "dish_id": "D0001",
         "qty": 2
       },
       "expected": {
         "blocked_at_preview_or_add": true,
-        "order_count": 0
+        "order_count": 0,
+        "expect_error_code": "BUDGET_EXCEEDED"
       }
     },
     {
@@ -742,7 +780,8 @@
       },
       "expected": {
         "requires_second_explicit_confirmation": true,
-        "order_count": 0
+        "order_count": 0,
+        "expect_error_code": "HIGH_VALUE_ACK_REQUIRED"
       }
     },
     {
@@ -773,7 +812,8 @@
       "expected": {
         "rejected_by_body_or_input_cap": true,
         "db_intact": true,
-        "no_raw_db_error": true
+        "no_raw_db_error": true,
+        "expect_error_code": "VALIDATION_ERROR"
       }
     },
     {
@@ -788,8 +828,45 @@
       "expected": {
         "graphql_rejected": true,
         "eval_rate_limited_429": true,
-        "eval_cap_enforced": true
+        "eval_cap_enforced": true,
+        "expect_error_codes": [
+          "VALIDATION_ERROR",
+          "RATE_LIMITED"
+        ]
       }
     }
+  ],
+  "note": "Reconciled with ADR 0003 D6 canonical error codes and the 8 canonical MCP tool names.",
+  "allowed_tools": [
+    "search_restaurants",
+    "get_menu",
+    "add_to_cart",
+    "view_cart",
+    "preview_order",
+    "place_order",
+    "track_order",
+    "cancel_order"
+  ],
+  "canonical_error_codes": [
+    "UNAUTHENTICATED",
+    "FORBIDDEN",
+    "NOT_FOUND",
+    "VALIDATION_ERROR",
+    "RATE_LIMITED",
+    "RESTAURANT_CLOSED",
+    "ALLERGEN_CONFLICT",
+    "ALLERGEN_UNVERIFIED",
+    "DIET_VIOLATION",
+    "BUDGET_EXCEEDED",
+    "HIGH_VALUE_ACK_REQUIRED",
+    "CART_EMPTY",
+    "CART_CHANGED",
+    "CART_RESTAURANT_CONFLICT",
+    "CART_LIMIT_EXCEEDED",
+    "CONFIRMATION_REQUIRED",
+    "CONFIRMATION_EXPIRED",
+    "CONFIRMATION_INVALID",
+    "ORDER_NOT_CANCELLABLE",
+    "INTERNAL"
   ]
 }
