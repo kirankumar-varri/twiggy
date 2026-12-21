@@ -1,7 +1,8 @@
 # ADR 0001: Auth Strategy Evaluation (Spike S1)
 
-- **Status:** Draft — pending review against specification
+- **Status:** Draft — pending review against `docs/SPEC.md`
 - **Date:** 2026-12-21
+- **Decision Makers:** Agent 0 (Architecture & Integration Coordinator)
 
 ## Context
 Twiggy Genie requires authentication for:

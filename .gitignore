@@ -225,8 +225,6 @@ __marimo__/
 # Twiggy Genie project ignores
 /data/
 data/
-/.coord/
-.coord/
 *.zip
 .env
 .env.*
