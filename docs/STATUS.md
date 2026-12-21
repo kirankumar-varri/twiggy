@@ -26,5 +26,18 @@ Updated: 2026-12-21 by Agent 0.
   - Final ADRs for O1–O4
   - `SPEC v1.0` tag
 
-## Agents 1–5
-- **State:** **HOLD** — do not start until Agent 0 tags `SPEC v1.0` and updates this board.
+## Agent 2 (MCP Server)
+- **State:** **BLOCKED (PREREQUISITES NOT MET)** — stopped before writing `internal/mcp/**` or `cmd/mcpclient-demo`.
+- **Branch:** `agent2/e0-blocked-and-client-docs`
+- **Report:** `docs/reports/agent2-e0-blocked.md`
+- **Prerequisites check:**
+  - Agent 1 Milestone M1 (`commerce.Service` in `docs/INTERFACES.md`, `/api/eval/token`): **MISSING** (Agent 1 is `BLOCKED` on `agent1/e0-blocked`)
+  - `contracts/mcp/*.json`: **MISSING**
+  - Agent 0 MCP SDK spike notes (`docs/spikes/` + pinned version): **MISSING** (preliminary note only in `STATUS.md`)
+  - `docs/SPEC.md` / `SPEC v1.0` tag: **MISSING**
+  - Go 1.23+ toolchain & `go.mod`: **MISSING**
+- **Completed (unaffected work):**
+  - `docs/MCP_CLIENT_SETUP.md` (draft verified against current MCP Inspector, Claude Desktop custom connectors + `mcp-remote`, and Cursor `mcp.json` docs; `/api/eval/token` payload marked TBD pending `SPEC.md`).
+
+## Agents 1, 3–5
+- **State:** **HOLD / BLOCKED** — Agent 1 recorded `BLOCKED` on branch `agent1/e0-blocked`. Do not start coding until Agent 0 tags `SPEC v1.0` and updates this board.
