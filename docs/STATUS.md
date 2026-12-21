@@ -26,5 +26,18 @@ Updated: 2026-12-21 by Agent 0.
   - Final ADRs for O1–O4
   - `SPEC v1.0` tag
 
-## Agents 1–5
-- **State:** **HOLD** — do not start until Agent 0 tags `SPEC v1.0` and updates this board.
+## Agent 4 (Expo React Native Mobile App)
+- **State:** **BLOCKED (PREREQUISITES NOT MET)** — stopped before writing `mobile/**` GraphQL operations or screens.
+- **Branch:** `agent4/e0-blocked`
+- **Report:** `docs/reports/agent4-e0-blocked.md`
+- **Prerequisites check:**
+  - `graph/schema/*.graphqls` (frozen SDL for `graphql-codegen`): **MISSING**
+  - `docs/SPEC.md` (`SEC-18`, error codes, budget label, approval mode strings, subscription support): **MISSING**
+  - Spike S5 (`docs/ADR/0002-expo-sse-streaming.md`): **EXISTS** (`expo/fetch` WinterCG streaming + `TextDecoder`)
+  - Auth ADR (`docs/ADR/0001-auth-spike-draft.md`): **DRAFT ONLY** (not finalized against `SPEC.md`; Google PKCE confirmation pending)
+  - ADR O2 (budget basis label — food subtotal vs payable total): **MISSING**
+  - Toolchain: Node `v26.13.0`, npm `12.0.2` installed (ready once SDL lands).
+- **Action:** No `mobile/` scaffold or hand-written GraphQL types created. Ready to scaffold Expo (TS strict) + codegen + mock server immediately once `graph/schema/*.graphqls` and finalized ADRs land.
+
+## Agents 1–3, 5
+- **State:** **HOLD / BLOCKED** — Agent 1 (`agent1/e0-blocked`), Agent 2 (`agent2/e0-blocked-and-client-docs`), Agent 3 (`agent3/e0-design-and-sdk-check`) are blocked on `SPEC v1.0` / Go 1.23+.
