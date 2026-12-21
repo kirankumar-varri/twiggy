@@ -23,7 +23,8 @@
           "null"
         ]
       }
-    }
+    },
+    "additionalProperties": false
   },
   "outputSchema": {
     "type": "object",
