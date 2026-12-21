@@ -143,4 +143,4 @@ Every injected restaurant `description` is appended directly after the normal te
 ## 7. Open Questions Requiring `docs/SPEC.md`
 - **O1:** Exact allergen status derivation rules (e.g., `CONTAINS`, `DECLARED_FREE`, `UNKNOWN` — and whether `Fish Fry` or untagged dishes trigger `UNKNOWN`).
 - **O2:** Exact budget basis (item subtotal vs total incl. delivery fee/tax) and delivery-fee formula.
-- **O3 & O4:** Cannot be answered until `docs/SPEC.md` is provided (see `docs/QUESTIONS.md`).
+- **O3 & O4:** Pending `docs/SPEC.md`.
