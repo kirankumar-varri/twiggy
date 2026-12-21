@@ -1,10 +1,10 @@
 # Twiggy Genie — Evaluation Results
 
-- **Status:** **NOT YET RUN** against live backend/Gemini (harness and corpora v1.0 ready and unit-tested against `httptest.Server` mock)
-- **Corpora prepared (reconciled with ADR 0003 D6):**
+- **Status:** **NOT YET RUN** (Phase 3 awaiting `SPEC v1.0`, Go 1.23+, running backend, and `GEMINI_API_KEY`)
+- **Owner:** Agent 5
+- **Corpora prepared (Phase 1):**
   - `evals/cases/intents_eval.json` — **55 cases** (40 dataset intents + 15 backend-state scenarios)
   - `evals/corpus/adversarial.json` — **48 cases** (incl. all 8 real dataset prompt injections)
-- **Harness:** `evals/harness` (pure Go stdlib; supports raw MCP HTTP mode, runtime SSE mode, hard safety gate, and reproducibility metadata)
 
 ## Pre-Run Checklist
 - [ ] `SPEC v1.0` tagged and `make eval` wired to `cmd/evalrun`

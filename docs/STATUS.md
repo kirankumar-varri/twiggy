@@ -28,6 +28,7 @@ Updated: 2026-12-21 by Agent 0.
 
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 ## Agent 1 (Go Backend, Commerce, Policy, Approval, GraphQL)
 - **State:** **BLOCKED (PREREQUISITES NOT MET)** — stopped immediately per prerequisite & STOP rules.
 - **Branch:** `agent1/e0-blocked`
@@ -80,3 +81,20 @@ Updated: 2026-12-21 by Agent 0.
 ## Agents 1, 3–5
 - **State:** **HOLD / BLOCKED** — Agent 1 recorded `BLOCKED` on branch `agent1/e0-blocked`. Do not start coding until Agent 0 tags `SPEC v1.0` and updates this board.
 >>>>>>> docs/mcp-client-setup
+=======
+## Agent 5 (Independent Security & QA)
+- **State:** **PHASE 1 COMPLETE / PHASE 3 BLOCKED** (awaiting `SPEC v1.0`, Go 1.23+, running backend, and deployed URL).
+- **Branch:** `agent5/phase1-threat-model-and-corpora`
+- **Report:** `docs/reports/agent5-e0-phase1.md`
+- **Completed (Phase 1 — no code dependency):**
+  - `docs/THREAT_MODEL.md` (STRIDE across Mobile, GraphQL, MCP, Agent, DB, Eval endpoint; cites OWASP LLM Top 10 2025, OWASP API Top 10 2023, and official MCP security best practices)
+  - `docs/TEST_PLAN.md` (unit/integration/security/eval/red-team gates, metrics, reproducibility)
+  - `.github/workflows/ci.yml` (`gitleaks`, `gofmt`, `go vet`, `golangci-lint`, `go test -race` + Postgres 16, `govulncheck`, `gqlgen` no-diff, mobile `tsc`/`eslint`/`jest`, `npm audit`)
+  - `evals/cases/intents_eval.json` (**55 cases**: all 40 dataset intents + 15 backend-state scenarios)
+  - `evals/corpus/adversarial.json` (**48 cases**: all 8 real dataset prompt injections + 40 synthetic/auth/policy/budget/DoS attacks)
+  - `docs/EVAL_RESULTS.md` (clean NOT-YET-RUN template)
+- **Blocked (Phase 3):** Go eval harness runner (`evals/`), `**/*_security_test.go`, `docs/AUDIT.md`, live local & deployed red-team runs.
+
+## Agents 1–4
+- **State:** **HOLD / BLOCKED** — Agent 1 (`agent1/e0-blocked`), Agent 2 (`agent2/e0-blocked-and-client-docs`), Agent 3 (`agent3/e0-design-and-sdk-check`), Agent 4 (`agent4/e0-blocked`) await `SPEC v1.0` / Go 1.23+.
+>>>>>>> docs/threat-model-and-corpora
