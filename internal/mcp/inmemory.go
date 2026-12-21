@@ -11,7 +11,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
+	"runtime"
+	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type staticTokenAuth struct {
@@ -26,14 +30,19 @@ func (a *staticTokenAuth) Authenticate(_ context.Context, rawToken string) (Prin
 	return a.principal, nil
 }
 
-// InMemoryClient invokes the MCP Server handler in-process without opening a
-// network socket. Every call passes through the identical HTTP middleware,
-// bearer authentication, rate limiter, JSON-RPC 2.0 dispatch, schema validation,
-// and output hygiene path as remote /mcp requests.
+// InMemoryClient invokes the MCP Server in-process over the official Go MCP SDK
+// in-memory transport (mcp.NewInMemoryTransports()) without opening a network socket.
+// Calls pass through authentication, per-token rate limiting, scope enforcement,
+// strict schema validation, output hygiene, and structured logging.
 type InMemoryClient struct {
 	server *Server
 	token  string
-	nextID atomic.Int64
+
+	connectMu     sync.Mutex
+	clientSession *sdkmcp.ClientSession
+	serverSession *sdkmcp.ServerSession
+	cancel        context.CancelFunc
+	closed        bool
 }
 
 // NewInMemoryClient builds an in-process MCP client bound to principal and svc.
@@ -54,129 +63,309 @@ func NewInMemoryClient(principal Principal, svc CommerceService, opts ...Option)
 		principal: principal,
 	}))
 
-	return &InMemoryClient{
-		server: NewServer(svc, allOpts...),
+	srv := NewServer(svc, allOpts...)
+
+	// Enforce the per-token rate limiter on in-memory SDK calls as well.
+	srv.sdkServer.AddReceivingMiddleware(func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+		return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+			if allowed, _ := srv.limiter.allow(token); !allowed {
+				return nil, &jsonrpc.Error{Code: -32029, Message: "rate limit exceeded"}
+			}
+			return next(ctx, method, req)
+		}
+	})
+
+	c := &InMemoryClient{
+		server: srv,
 		token:  token,
 	}
+	runtime.SetFinalizer(c, func(cl *InMemoryClient) {
+		_ = cl.Close()
+	})
+	return c
 }
 
 // Server exposes the underlying Server handler for inspection in tests.
 func (c *InMemoryClient) Server() *Server { return c.server }
 
-// Initialize performs the MCP initialize handshake.
-func (c *InMemoryClient) Initialize(ctx context.Context) (json.RawMessage, error) {
-	return c.call(ctx, "initialize", map[string]any{
-		"protocolVersion": DefaultProtocolVersion,
-		"clientInfo":      map[string]any{"name": "twiggy-inmemory-client", "version": "0.1.0"},
-	})
+// Close tears down the underlying in-memory SDK client and server sessions.
+func (c *InMemoryClient) Close() error {
+	c.connectMu.Lock()
+	if c.closed {
+		c.connectMu.Unlock()
+		return nil
+	}
+	c.closed = true
+	cs := c.clientSession
+	ss := c.serverSession
+	cancel := c.cancel
+	c.clientSession = nil
+	c.serverSession = nil
+	c.cancel = nil
+	c.connectMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	var err error
+	if cs != nil {
+		err = cs.Close()
+	}
+	if ss != nil {
+		if serr := ss.Close(); serr != nil && err == nil {
+			err = serr
+		}
+	}
+	return err
 }
 
-// Ping checks handler liveness.
+func (c *InMemoryClient) ensureSession(ctx context.Context) (*sdkmcp.ClientSession, error) {
+	c.connectMu.Lock()
+	defer c.connectMu.Unlock()
+	if c.closed {
+		return nil, errors.New("mcp: in-memory client closed")
+	}
+	if c.clientSession != nil {
+		return c.clientSession, nil
+	}
+
+	if c.server.auth == nil {
+		return nil, DefaultToolError(CodeUnauthenticated, "missing authenticator")
+	}
+	principal, err := c.server.auth.Authenticate(ctx, c.token)
+	if err != nil || principal.UserID == "" {
+		return nil, DefaultToolError(CodeUnauthenticated, "invalid token")
+	}
+
+	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()
+	sessionCtx, cancel := context.WithCancel(WithPrincipal(context.Background(), principal))
+
+	ss, err := c.server.sdkServer.Connect(sessionCtx, serverTransport, nil)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("mcp: server in-memory connect: %w", err)
+	}
+
+	sdkClient := sdkmcp.NewClient(&sdkmcp.Implementation{
+		Name:    "twiggy-inmemory-client",
+		Version: DefaultServerVersion,
+	}, nil)
+
+	cs, err := sdkClient.Connect(ctx, clientTransport, &sdkmcp.ClientSessionOptions{
+		ProtocolVersion: DefaultProtocolVersion,
+	})
+	if err != nil {
+		cancel()
+		_ = ss.Close()
+		return nil, fmt.Errorf("mcp: client in-memory connect: %w", err)
+	}
+
+	c.clientSession = cs
+	c.serverSession = ss
+	c.cancel = cancel
+	return cs, nil
+}
+
+// Initialize performs the MCP session handshake over NewInMemoryTransports().
+func (c *InMemoryClient) Initialize(ctx context.Context) (json.RawMessage, error) {
+	cs, err := c.ensureSession(ctx)
+	if err != nil {
+		return nil, mapSDKError(err)
+	}
+	initRes := cs.InitializeResult()
+	if initRes == nil {
+		return json.RawMessage(`{}`), nil
+	}
+	raw, err := json.Marshal(initRes)
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// Ping checks session liveness.
 func (c *InMemoryClient) Ping(ctx context.Context) error {
-	_, err := c.call(ctx, "ping", nil)
-	return err
+	cs, err := c.ensureSession(ctx)
+	if err != nil {
+		return mapSDKError(err)
+	}
+	return mapSDKError(cs.Ping(ctx, nil))
 }
 
 // ListTools calls tools/list and returns the registered tool definitions.
 func (c *InMemoryClient) ListTools(ctx context.Context) ([]ToolDefinition, error) {
-	raw, err := c.call(ctx, "tools/list", nil)
+	cs, err := c.ensureSession(ctx)
 	if err != nil {
-		return nil, err
+		return nil, mapSDKError(err)
 	}
-	var out struct {
-		Tools []ToolDefinition `json:"tools"`
+	res, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		return nil, mapSDKError(err)
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
+	out := make([]ToolDefinition, 0, len(res.Tools))
+	for _, t := range res.Tools {
+		inSchema, _ := toSchemaMap(t.InputSchema)
+		outSchema, _ := toSchemaMap(t.OutputSchema)
+		var ann ToolAnnotations
+		if t.Annotations != nil {
+			ann.ReadOnlyHint = t.Annotations.ReadOnlyHint
+			if t.Annotations.DestructiveHint != nil {
+				ann.DestructiveHint = *t.Annotations.DestructiveHint
+			}
+			ann.IdempotentHint = t.Annotations.IdempotentHint
+		}
+		out = append(out, ToolDefinition{
+			Name:         t.Name,
+			Description:  t.Description,
+			InputSchema:  inSchema,
+			OutputSchema: outSchema,
+			Annotations:  ann,
+		})
 	}
-	return out.Tools, nil
+	return out, nil
 }
 
 // CallTool invokes tools/call with the given name and arguments through the
 // full validation, scope, and output-hygiene pipeline.
 func (c *InMemoryClient) CallTool(ctx context.Context, name string, args any) (CallToolResult, error) {
-	params := map[string]any{
-		"name":      name,
-		"arguments": args,
-	}
-	raw, err := c.call(ctx, "tools/call", params)
+	cs, err := c.ensureSession(ctx)
 	if err != nil {
-		return CallToolResult{}, err
+		return CallToolResult{}, mapSDKError(err)
 	}
-	var res CallToolResult
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return CallToolResult{}, err
+	params := &sdkmcp.CallToolParams{
+		Name:      name,
+		Arguments: args,
 	}
-	return res, nil
+	if args == nil {
+		params.Arguments = map[string]any{}
+	}
+	res, err := cs.CallTool(ctx, params)
+	if err != nil {
+		return CallToolResult{}, mapSDKError(err)
+	}
+	blocks := make([]ContentBlock, 0, len(res.Content))
+	for _, item := range res.Content {
+		if tc, ok := item.(*sdkmcp.TextContent); ok {
+			blocks = append(blocks, ContentBlock{Type: "text", Text: tc.Text})
+		}
+	}
+	return CallToolResult{
+		Content:           blocks,
+		StructuredContent: res.StructuredContent,
+		IsError:           res.IsError,
+	}, nil
 }
 
 // ListResources calls resources/list.
 func (c *InMemoryClient) ListResources(ctx context.Context) ([]ResourceDescriptor, error) {
-	raw, err := c.call(ctx, "resources/list", nil)
+	cs, err := c.ensureSession(ctx)
 	if err != nil {
-		return nil, err
+		return nil, mapSDKError(err)
 	}
-	var out struct {
-		Resources []ResourceDescriptor `json:"resources"`
+	res, err := cs.ListResources(ctx, nil)
+	if err != nil {
+		return nil, mapSDKError(err)
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
+	out := make([]ResourceDescriptor, 0, len(res.Resources))
+	for _, r := range res.Resources {
+		out = append(out, ResourceDescriptor{
+			URI:         r.URI,
+			Name:        r.Name,
+			Description: r.Description,
+			MimeType:    r.MIMEType,
+		})
 	}
-	return out.Resources, nil
+	return out, nil
 }
 
 // ReadResource calls resources/read for the specified URI.
 func (c *InMemoryClient) ReadResource(ctx context.Context, uri string) ([]ResourceContent, error) {
-	raw, err := c.call(ctx, "resources/read", map[string]any{"uri": uri})
+	cs, err := c.ensureSession(ctx)
 	if err != nil {
-		return nil, err
+		return nil, mapSDKError(err)
 	}
-	var out struct {
-		Contents []ResourceContent `json:"contents"`
+	res, err := cs.ReadResource(ctx, &sdkmcp.ReadResourceParams{URI: uri})
+	if err != nil {
+		return nil, mapSDKError(err)
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
+	out := make([]ResourceContent, 0, len(res.Contents))
+	for _, rc := range res.Contents {
+		out = append(out, ResourceContent{
+			URI:      rc.URI,
+			MimeType: rc.MIMEType,
+			Text:     rc.Text,
+		})
 	}
-	return out.Contents, nil
+	return out, nil
 }
 
 // ListPrompts calls prompts/list.
 func (c *InMemoryClient) ListPrompts(ctx context.Context) ([]PromptDescriptor, error) {
-	raw, err := c.call(ctx, "prompts/list", nil)
+	cs, err := c.ensureSession(ctx)
 	if err != nil {
-		return nil, err
+		return nil, mapSDKError(err)
 	}
-	var out struct {
-		Prompts []PromptDescriptor `json:"prompts"`
+	res, err := cs.ListPrompts(ctx, nil)
+	if err != nil {
+		return nil, mapSDKError(err)
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
+	out := make([]PromptDescriptor, 0, len(res.Prompts))
+	for _, p := range res.Prompts {
+		args := make([]PromptArgument, 0, len(p.Arguments))
+		for _, a := range p.Arguments {
+			args = append(args, PromptArgument{
+				Name:        a.Name,
+				Description: a.Description,
+				Required:    a.Required,
+			})
+		}
+		out = append(out, PromptDescriptor{
+			Name:        p.Name,
+			Description: p.Description,
+			Arguments:   args,
+		})
 	}
-	return out.Prompts, nil
+	return out, nil
 }
 
 // GetPrompt calls prompts/get for the specified prompt name and optional arguments.
 func (c *InMemoryClient) GetPrompt(ctx context.Context, name string, args map[string]string) (PromptResult, error) {
-	raw, err := c.call(ctx, "prompts/get", map[string]any{
-		"name":      name,
-		"arguments": args,
+	cs, err := c.ensureSession(ctx)
+	if err != nil {
+		return PromptResult{}, mapSDKError(err)
+	}
+	res, err := cs.GetPrompt(ctx, &sdkmcp.GetPromptParams{
+		Name:      name,
+		Arguments: args,
 	})
 	if err != nil {
-		return PromptResult{}, err
+		return PromptResult{}, mapSDKError(err)
 	}
-	var res PromptResult
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return PromptResult{}, err
+	msgs := make([]PromptMessage, 0, len(res.Messages))
+	for _, m := range res.Messages {
+		text := ""
+		if tc, ok := m.Content.(*sdkmcp.TextContent); ok {
+			text = tc.Text
+		}
+		msgs = append(msgs, PromptMessage{
+			Role:    string(m.Role),
+			Content: ContentBlock{Type: "text", Text: text},
+		})
 	}
-	return res, nil
+	return PromptResult{
+		Description: res.Description,
+		Messages:    msgs,
+	}, nil
 }
 
-// RawRPC executes an arbitrary JSON-RPC payload through the HTTP handler and
-// returns the HTTP status code and raw response body.
+// RawRPC executes an arbitrary JSON-RPC payload through the HTTP handler
+// (including auth, Host/Origin, rate limiting, body limit, and StreamableHTTPHandler)
+// and returns the HTTP status code and raw response body.
 func (c *InMemoryClient) RawRPC(ctx context.Context, payload []byte) (int, []byte) {
 	req := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", bytes.NewReader(payload))
 	req = req.WithContext(ctx)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	rec := httptest.NewRecorder()
 	c.server.ServeHTTP(rec, req)
@@ -194,37 +383,34 @@ func (e *RPCError) Error() string {
 	return fmt.Sprintf("mcp rpc error %d (http %d): %s", e.Code, e.HTTPStatus, e.Message)
 }
 
-func (c *InMemoryClient) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	id := c.nextID.Add(1)
-	reqBody := map[string]any{
-		"jsonrpc": "2.0",
-		"id":      id,
-		"method":  method,
+func mapSDKError(err error) error {
+	if err == nil {
+		return nil
 	}
-	if params != nil {
-		reqBody["params"] = params
+	var wireErr *jsonrpc.Error
+	if errors.As(err, &wireErr) {
+		return &RPCError{
+			Code:    int(wireErr.Code),
+			Message: wireErr.Message,
+		}
 	}
-	encoded, err := json.Marshal(reqBody)
+	return err
+}
+
+func toSchemaMap(v any) (map[string]any, error) {
+	if v == nil {
+		return nil, nil
+	}
+	if m, ok := v.(map[string]any); ok {
+		return m, nil
+	}
+	raw, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
-	status, body := c.RawRPC(ctx, encoded)
-	var resp struct {
-		JSONRPC string          `json:"jsonrpc"`
-		Result  json.RawMessage `json:"result"`
-		Error   *struct {
-			Code    int    `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("mcp: decode response (http %d): %w", status, err)
-	}
-	if resp.Error != nil {
-		return nil, &RPCError{HTTPStatus: status, Code: resp.Error.Code, Message: resp.Error.Message}
-	}
-	if status < 200 || status >= 300 {
-		return nil, errors.New("mcp: unexpected http status " + http.StatusText(status))
-	}
-	return resp.Result, nil
+	return out, nil
 }

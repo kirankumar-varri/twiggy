@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -67,8 +68,8 @@ func pricingOutputSchema() map[string]any {
 	}
 }
 
-func cartItemOutputSchema() map[string]any {
-	return map[string]any{
+func cartItemOutputSchema(maxItems int) map[string]any {
+	schema := map[string]any{
 		"type": "array",
 		"items": map[string]any{
 			"type": "object",
@@ -95,6 +96,10 @@ func cartItemOutputSchema() map[string]any {
 			},
 		},
 	}
+	if maxItems > 0 {
+		schema["maxItems"] = maxItems
+	}
+	return schema
 }
 
 func eventsOutputSchema() map[string]any {
@@ -104,7 +109,10 @@ func eventsOutputSchema() map[string]any {
 			"type":     "object",
 			"required": []string{"status", "note", "occurred_at"},
 			"properties": map[string]any{
-				"status":      map[string]any{"type": "string"},
+				"status": map[string]any{
+					"type": "string",
+					"enum": []string{"PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"},
+				},
 				"note":        map[string]any{"type": "string"},
 				"occurred_at": map[string]any{"type": "string"},
 			},
@@ -130,7 +138,7 @@ func cartOutputSchema() map[string]any {
 			"restaurant_name": map[string]any{"type": []string{"string", "null"}},
 			"restaurant_open": map[string]any{"type": "boolean"},
 			"revision":        map[string]any{"type": "integer"},
-			"items":           cartItemOutputSchema(),
+			"items":           cartItemOutputSchema(25),
 			"pricing":         pricingOutputSchema(),
 		},
 	}
@@ -160,6 +168,7 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 						"min_spice_level": map[string]any{"type": []string{"integer", "null"}, "minimum": MinSpiceLevel, "maximum": MaxSpiceLevel},
 						"limit":           map[string]any{"type": []string{"integer", "null"}, "minimum": 1, "maximum": MaxSearchLimit},
 					},
+					"additionalProperties": false,
 				},
 				OutputSchema: map[string]any{
 					"type":     "object",
@@ -208,6 +217,7 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 						"restaurant_id":  map[string]any{"type": "string", "minLength": 1, "maxLength": MaxIDLength},
 						"include_unsafe": map[string]any{"type": []string{"boolean", "null"}},
 					},
+					"additionalProperties": false,
 				},
 				OutputSchema: map[string]any{
 					"type": "object",
@@ -219,7 +229,7 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 						"restaurant_id":       map[string]any{"type": "string"},
 						"restaurant_name":     map[string]any{"type": "string"},
 						"is_open":             map[string]any{"type": "boolean"},
-						"untrusted_text":      map[string]any{"type": "string"},
+						"untrusted_text":      map[string]any{"type": "string", "maxLength": MaxUntrustedTextRunes},
 						"description_flagged": map[string]any{"type": "boolean"},
 						"dishes": map[string]any{
 							"type": "array",
@@ -235,10 +245,10 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 									"name":            map[string]any{"type": "string"},
 									"veg_type":        map[string]any{"type": "string", "enum": []string{"veg", "egg", "nonveg"}},
 									"jain_friendly":   map[string]any{"type": "boolean"},
-									"spice_level":     map[string]any{"type": "integer"},
+									"spice_level":     map[string]any{"type": "integer", "minimum": MinSpiceLevel, "maximum": MaxSpiceLevel},
 									"allergens":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 									"allergen_status": map[string]any{"type": "string", "enum": []string{"VERIFIED", "UNKNOWN"}},
-									"price_paise":     map[string]any{"type": "integer"},
+									"price_paise":     map[string]any{"type": "integer", "minimum": 0},
 									"prep_minutes":    map[string]any{"type": "integer"},
 									"rating":          map[string]any{"type": "number"},
 									"safe":            map[string]any{"type": "boolean"},
@@ -264,6 +274,7 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 						"dish_id":  map[string]any{"type": "string", "minLength": 1, "maxLength": MaxIDLength},
 						"quantity": map[string]any{"type": []string{"integer", "null"}, "minimum": MinQuantity, "maximum": MaxQuantity},
 					},
+					"additionalProperties": false,
 				},
 				OutputSchema: cartOutputSchema(),
 			},
@@ -276,8 +287,9 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 				Description: "Inspect the caller's authoritative server cart, revision, item safety flags, and server-computed price breakdown.",
 				Annotations: ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true},
 				InputSchema: map[string]any{
-					"type":       "object",
-					"properties": map[string]any{},
+					"type":                 "object",
+					"properties":           map[string]any{},
+					"additionalProperties": false,
 				},
 				OutputSchema: cartOutputSchema(),
 			},
@@ -294,6 +306,7 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 					"properties": map[string]any{
 						"address_id": map[string]any{"type": []string{"string", "null"}, "maxLength": MaxIDLength},
 					},
+					"additionalProperties": false,
 				},
 				OutputSchema: map[string]any{
 					"type": "object",
@@ -309,7 +322,7 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 						"restaurant_id":   map[string]any{"type": "string"},
 						"restaurant_name": map[string]any{"type": "string"},
 						"address_label":   map[string]any{"type": "string"},
-						"items":           cartItemOutputSchema(),
+						"items":           cartItemOutputSchema(0),
 						"pricing":         pricingOutputSchema(),
 						"eta_minutes":     map[string]any{"type": "integer"},
 						"eta_basis":       map[string]any{"type": "string", "enum": []string{"address_coords", "city_fallback"}},
@@ -334,6 +347,7 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 						"confirmation_id":        map[string]any{"type": "string", "minLength": 1, "maxLength": MaxIDLength},
 						"acknowledge_high_value": map[string]any{"type": []string{"boolean", "null"}},
 					},
+					"additionalProperties": false,
 				},
 				OutputSchema: map[string]any{
 					"type": "object",
@@ -347,7 +361,7 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 						"restaurant_id":   map[string]any{"type": "string"},
 						"restaurant_name": map[string]any{"type": "string"},
 						"status":          map[string]any{"type": "string", "enum": []string{"PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"}},
-						"items":           cartItemOutputSchema(),
+						"items":           cartItemOutputSchema(0),
 						"pricing":         pricingOutputSchema(),
 						"eta_minutes":     map[string]any{"type": "integer"},
 						"eta_basis":       map[string]any{"type": "string", "enum": []string{"address_coords", "city_fallback"}},
@@ -371,6 +385,7 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 					"properties": map[string]any{
 						"order_id": map[string]any{"type": "string", "minLength": 1, "maxLength": MaxIDLength},
 					},
+					"additionalProperties": false,
 				},
 				OutputSchema: map[string]any{
 					"type": "object",
@@ -405,6 +420,7 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 					"properties": map[string]any{
 						"order_id": map[string]any{"type": "string", "minLength": 1, "maxLength": MaxIDLength},
 					},
+					"additionalProperties": false,
 				},
 				OutputSchema: map[string]any{
 					"type":     "object",
@@ -429,7 +445,39 @@ func buildToolRegistry() ([]registeredTool, map[string]registeredTool) {
 	return list, byName
 }
 
-// --- Lenient JSON object parsing & validation helpers ---
+// --- Strict JSON object parsing & validation helpers (AUD-001) ---
+
+func rejectUnknownArgs(obj map[string]json.RawMessage, allowed ...string) error {
+	if len(obj) == 0 {
+		return nil
+	}
+	allowSet := make(map[string]bool, len(allowed))
+	for _, k := range allowed {
+		allowSet[k] = true
+	}
+	var unknown []string
+	for k := range obj {
+		if !allowSet[k] {
+			unknown = append(unknown, k)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	sort.Strings(unknown)
+	suggestion := "Remove unexpected fields."
+	if len(allowed) > 0 {
+		suggestion = "Allowed fields: " + strings.Join(allowed, ", ") + "."
+	} else {
+		suggestion = "This tool accepts no arguments."
+	}
+	return NewToolError(
+		CodeValidationError,
+		fmt.Sprintf("unknown field(s): %s", strings.Join(unknown, ", ")),
+		suggestion,
+		false,
+	)
+}
 
 func parseObjectArgs(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	trimmed := bytes.TrimSpace(raw)
@@ -562,6 +610,13 @@ func handleSearchRestaurants(ctx context.Context, svc CommerceService, p Princip
 	if err != nil {
 		return nil, "", err
 	}
+	if err := rejectUnknownArgs(obj,
+		"query", "city", "cuisine", "veg_only", "jain_only",
+		"max_price_paise", "min_rating", "max_eta_minutes",
+		"open_only", "min_spice_level", "limit",
+	); err != nil {
+		return nil, "", err
+	}
 	query, err := optionalStringArg(obj, "query", MaxQueryLength)
 	if err != nil {
 		return nil, "", err
@@ -677,6 +732,9 @@ func handleGetMenu(ctx context.Context, svc CommerceService, p Principal, raw js
 	if err != nil {
 		return nil, "", err
 	}
+	if err := rejectUnknownArgs(obj, "restaurant_id", "include_unsafe"); err != nil {
+		return nil, "", err
+	}
 	restID, err := requiredStringArg(obj, "restaurant_id", MaxIDLength)
 	if err != nil {
 		return nil, "", err
@@ -723,6 +781,9 @@ func handleAddToCart(ctx context.Context, svc CommerceService, p Principal, raw 
 	if err != nil {
 		return nil, "", err
 	}
+	if err := rejectUnknownArgs(obj, "dish_id", "quantity"); err != nil {
+		return nil, "", err
+	}
 	dishID, err := requiredStringArg(obj, "dish_id", MaxIDLength)
 	if err != nil {
 		return nil, "", err
@@ -753,7 +814,11 @@ func handleAddToCart(ctx context.Context, svc CommerceService, p Principal, raw 
 }
 
 func handleViewCart(ctx context.Context, svc CommerceService, p Principal, raw json.RawMessage) (any, string, error) {
-	if _, err := parseObjectArgs(raw); err != nil {
+	obj, err := parseObjectArgs(raw)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := rejectUnknownArgs(obj); err != nil {
 		return nil, "", err
 	}
 	out, err := svc.ViewCart(ctx, p)
@@ -776,6 +841,9 @@ func handleViewCart(ctx context.Context, svc CommerceService, p Principal, raw j
 func handlePreviewOrder(ctx context.Context, svc CommerceService, p Principal, raw json.RawMessage) (any, string, error) {
 	obj, err := parseObjectArgs(raw)
 	if err != nil {
+		return nil, "", err
+	}
+	if err := rejectUnknownArgs(obj, "address_id"); err != nil {
 		return nil, "", err
 	}
 	addrID, err := optionalStringArg(obj, "address_id", MaxIDLength)
@@ -804,6 +872,9 @@ func handlePreviewOrder(ctx context.Context, svc CommerceService, p Principal, r
 func handlePlaceOrder(ctx context.Context, svc CommerceService, p Principal, raw json.RawMessage) (any, string, error) {
 	obj, err := parseObjectArgs(raw)
 	if err != nil {
+		return nil, "", err
+	}
+	if err := rejectUnknownArgs(obj, "confirmation_id", "acknowledge_high_value"); err != nil {
 		return nil, "", err
 	}
 	confID, err := requiredStringArg(obj, "confirmation_id", MaxIDLength)
@@ -842,6 +913,9 @@ func handleTrackOrder(ctx context.Context, svc CommerceService, p Principal, raw
 	if err != nil {
 		return nil, "", err
 	}
+	if err := rejectUnknownArgs(obj, "order_id"); err != nil {
+		return nil, "", err
+	}
 	orderID, err := requiredStringArg(obj, "order_id", MaxIDLength)
 	if err != nil {
 		return nil, "", err
@@ -860,6 +934,9 @@ func handleTrackOrder(ctx context.Context, svc CommerceService, p Principal, raw
 func handleCancelOrder(ctx context.Context, svc CommerceService, p Principal, raw json.RawMessage) (any, string, error) {
 	obj, err := parseObjectArgs(raw)
 	if err != nil {
+		return nil, "", err
+	}
+	if err := rejectUnknownArgs(obj, "order_id"); err != nil {
 		return nil, "", err
 	}
 	orderID, err := requiredStringArg(obj, "order_id", MaxIDLength)

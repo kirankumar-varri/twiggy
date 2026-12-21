@@ -2,8 +2,8 @@
 
 - **Endpoint:** `internal/mcp/**`
 - **Date:** 2026-12-21
-- **Status:** Implemented (stdlib Streamable HTTP JSON-RPC 2.0 transport; zero external module dependencies)
-- **Transport:** Streamable HTTP at `<BASE_URL>/mcp` (e.g., `http://localhost:8080/mcp` locally or `https://<host>/mcp` deployed). Swappable directly onto `github.com/modelcontextprotocol/go-sdk/mcp` once external Go dependencies are pinned.
+- **Status:** Implemented (official `github.com/modelcontextprotocol/go-sdk v1.9.1` Streamable HTTP transport)
+- **Transport:** Stateless Streamable HTTP at `<BASE_URL>/mcp` (e.g., `http://localhost:8080/mcp` locally or `https://<host>/mcp` deployed). Supports `POST` with `Accept: application/json, text/event-stream` and returns `application/json` responses (`Stateless: true`, `JSONResponse: true`). `GET` and `DELETE` return `405 Method Not Allowed` with `Allow: POST`. See [ADR 0004](ADR/0004-mcp-sdk-migration.md).
 
 > **Security:** Never hardcode real bearer tokens in committed config files (`.cursor/mcp.json`, `claude_desktop_config.json`, scripts, or git history). Always pass tokens via environment variables and never log `Authorization` headers.
 
@@ -165,9 +165,14 @@ res, err := client.CallTool(ctx, "search_restaurants", map[string]any{
 
 ### Transport Implementation Note
 
-`internal/mcp` currently implements Streamable HTTP JSON-RPC 2.0 directly with the Go standard library (`net/http`, `encoding/json`) so it builds and tests with zero external `go.mod` dependencies. Its `Authenticator`, `CommerceService`, `ResourceReader`, and `NewInMemoryClient` boundaries remain narrow so the transport can be swapped onto `github.com/modelcontextprotocol/go-sdk/mcp` when external dependencies are pinned.
+`internal/mcp` runs on the official Go MCP SDK (`github.com/modelcontextprotocol/go-sdk/mcp v1.9.1`):
+- Remote `/mcp` uses `mcp.NewStreamableHTTPHandler` with `Stateless: true`, `JSONResponse: true`, and strict outer HTTP middleware for `Host`/`Origin` validation (`403`), Bearer auth (`401`), per-token SHA-256 rate limiting (`429`), zero token passthrough, body caps (`413`), and structured `slog` logging.
+- `NewInMemoryClient` connects `mcp.NewClient` and `*mcp.Server` over `mcp.NewInMemoryTransports()` with identical auth, rate-limiting, validation (`additionalProperties: false` per `AUD-001`), scope, and `untrusted_text` hygiene checks.
+- Raw HTTP clients calling `/mcp` directly must send `Content-Type: application/json` and `Accept: application/json, text/event-stream` (handled automatically by `mcp.StreamableClientTransport`, MCP Inspector, Claude Desktop, and Cursor).
 
 ## 6. Scripted Demo Client (`cmd/mcpclient-demo`)
+
+`cmd/mcpclient-demo` connects via the official SDK client (`mcp.NewClient` + `mcp.StreamableClientTransport` with `DisableStandaloneSSE: true`).
 
 Run against a self-contained local demo server (no database required):
 

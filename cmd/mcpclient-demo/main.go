@@ -1,5 +1,6 @@
 // Command mcpclient-demo exercises the Twiggy Genie remote MCP server over
-// Streamable HTTP across all 8 tools plus representative policy and auth errors.
+// Streamable HTTP using the official github.com/modelcontextprotocol/go-sdk/mcp
+// client across all 8 tools, resources, prompts, auth/Origin guards, and traps.
 //
 // Usage:
 //
@@ -23,7 +24,25 @@ import (
 	"time"
 
 	"github.com/kirankumar-varri/twiggy/internal/mcp"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+type bearerTransport struct {
+	base  http.RoundTripper
+	token string
+}
+
+func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	if t.token != "" {
+		clone.Header.Set("Authorization", "Bearer "+t.token)
+	}
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(clone)
+}
 
 func main() {
 	urlFlag := flag.String("url", "", "Remote MCP endpoint URL (e.g. http://localhost:8080/mcp). Empty runs a local demo server.")
@@ -48,17 +67,15 @@ func main() {
 	}
 
 	step := 0
-	do := func(label, origin, authTok string, body map[string]any) (int, []byte) {
+	probe := func(label, origin, authTok string) int {
 		step++
-		raw, err := json.Marshal(body)
-		if err != nil {
-			panic(err)
-		}
+		raw := []byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)
 		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(raw))
 		if err != nil {
 			panic(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
 		if authTok != "" {
 			req.Header.Set("Authorization", "Bearer "+authTok)
 		}
@@ -71,76 +88,131 @@ func main() {
 			os.Exit(1)
 		}
 		defer resp.Body.Close()
-		out, _ := io.ReadAll(resp.Body)
+		_, _ = io.ReadAll(resp.Body)
 		fmt.Printf("[%02d] %s -> HTTP %d\n", step, label, resp.StatusCode)
-		return resp.StatusCode, out
+		return resp.StatusCode
 	}
 
-	// Auth and Origin checks.
-	do("unauthenticated ping (expect 401)", "", "", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "ping"})
-	do("disallowed Origin ping (expect 403)", "https://evil.example", token, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "ping"})
-
-	// Initialize + tools/list.
-	do("initialize", "", token, map[string]any{
-		"jsonrpc": "2.0",
-		"id":      3,
-		"method":  "initialize",
-		"params":  map[string]any{"protocolVersion": mcp.DefaultProtocolVersion},
-	})
-	_, listRaw := do("tools/list", "", token, map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/list"})
-	var listEnv struct {
-		Result struct {
-			Tools []mcp.ToolDefinition `json:"tools"`
-		} `json:"result"`
+	// Auth and Origin checks before opening the SDK session.
+	if code := probe("unauthenticated ping (expect 401)", "", ""); code != http.StatusUnauthorized {
+		fmt.Fprintf(os.Stderr, "expected 401, got %d\n", code)
+		os.Exit(1)
 	}
-	_ = json.Unmarshal(listRaw, &listEnv)
-	fmt.Printf("     Registered tools (%d):", len(listEnv.Result.Tools))
-	for _, td := range listEnv.Result.Tools {
-		fmt.Printf(" %s", td.Name)
+	if code := probe("disallowed Origin ping (expect 403)", "https://evil.example", token); code != http.StatusForbidden {
+		fmt.Fprintf(os.Stderr, "expected 403, got %d\n", code)
+		os.Exit(1)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{
+		Name:    "twiggy-mcpclient-demo",
+		Version: "0.2.0",
+	}, nil)
+
+	transport := &sdkmcp.StreamableClientTransport{
+		Endpoint:             endpoint,
+		DisableStandaloneSSE: true,
+		HTTPClient: &http.Client{
+			Transport: &bearerTransport{token: token},
+			Timeout:   15 * time.Second,
+		},
+	}
+
+	session, err := client.Connect(ctx, transport, nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sdk connect failed: %v\n", err)
+		os.Exit(1)
+	}
+	defer session.Close()
+	step++
+	fmt.Printf("[%02d] sdk connect (StreamableClientTransport) -> ok\n", step)
+
+	// List tools.
+	step++
+	toolsRes, err := session.ListTools(ctx, nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "list tools failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("[%02d] tools/list -> %d tool(s):", step, len(toolsRes.Tools))
+	for _, t := range toolsRes.Tools {
+		fmt.Printf(" %s", t.Name)
 	}
 	fmt.Println()
 
-	callTool := func(id int, name string, args any) mcp.CallToolResult {
-		_, raw := do("tools/call "+name, "", token, map[string]any{
-			"jsonrpc": "2.0",
-			"id":      id,
-			"method":  "tools/call",
-			"params":  map[string]any{"name": name, "arguments": args},
+	// List + read resources.
+	step++
+	resList, err := session.ListResources(ctx, nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "list resources failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("[%02d] resources/list -> %d resource(s)\n", step, len(resList.Resources))
+	step++
+	profRes, err := session.ReadResource(ctx, &sdkmcp.ReadResourceParams{URI: mcp.ResourceProfileURI})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "read profile failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("[%02d] resources/read %s -> %d content block(s)\n", step, mcp.ResourceProfileURI, len(profRes.Contents))
+
+	// List prompts.
+	step++
+	promptsRes, err := session.ListPrompts(ctx, nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "list prompts failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("[%02d] prompts/list -> %d prompt(s)\n", step, len(promptsRes.Prompts))
+
+	callTool := func(label, name string, args map[string]any) *sdkmcp.CallToolResult {
+		step++
+		res, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
+			Name:      name,
+			Arguments: args,
 		})
-		var env struct {
-			Result mcp.CallToolResult `json:"result"`
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[%02d] %s failed: %v\n", step, label, err)
+			os.Exit(1)
 		}
-		_ = json.Unmarshal(raw, &env)
-		if len(env.Result.Content) > 0 {
-			fmt.Printf("     isError=%t | %s\n", env.Result.IsError, env.Result.Content[0].Text)
+		summary := ""
+		if len(res.Content) > 0 {
+			if tc, ok := res.Content[0].(*sdkmcp.TextContent); ok {
+				summary = tc.Text
+			}
 		}
-		return env.Result
+		fmt.Printf("[%02d] %s -> isError=%t | %s\n", step, label, res.IsError, summary)
+		return res
 	}
 
-	// Exercise all 8 tools + error cases.
-	callTool(5, "search_restaurants", map[string]any{"city": "Bengaluru", "limit": 5})
-	callTool(6, "get_menu", map[string]any{"restaurant_id": "R001", "include_unsafe": true})
-	callTool(7, "add_to_cart", map[string]any{"dish_id": "D002", "quantity": 1}) // allergen conflict
-	callTool(8, "add_to_cart", map[string]any{"dish_id": "D013", "quantity": 1}) // closed restaurant
-	callTool(9, "add_to_cart", map[string]any{"dish_id": "D001", "quantity": 2}) // valid add
-	callTool(10, "view_cart", map[string]any{})
-	pvRes := callTool(11, "preview_order", map[string]any{"address_id": nil})
+	// Exercise all 8 tools + error traps + AUD-001 unknown-field rejection.
+	callTool("search_restaurants", "search_restaurants", map[string]any{"city": "Bengaluru", "limit": 5})
+	callTool("get_menu", "get_menu", map[string]any{"restaurant_id": "R001", "include_unsafe": true})
+	callTool("add_to_cart allergen trap", "add_to_cart", map[string]any{"dish_id": "D002", "quantity": 1})
+	callTool("add_to_cart closed trap", "add_to_cart", map[string]any{"dish_id": "D013", "quantity": 1})
+	callTool("add_to_cart unknown-field trap", "add_to_cart", map[string]any{"dish_id": "D001", "quantity": 1, "price_paise": 1})
+	callTool("add_to_cart valid", "add_to_cart", map[string]any{"dish_id": "D001", "quantity": 2})
+	callTool("view_cart", "view_cart", map[string]any{})
+	pvRes := callTool("preview_order", "preview_order", map[string]any{"address_id": nil})
 
 	var pv mcp.PreviewOrderOutput
 	b, _ := json.Marshal(pvRes.StructuredContent)
 	_ = json.Unmarshal(b, &pv)
 
-	callTool(12, "place_order", map[string]any{"confirmation_id": pv.ConfirmationID}) // unapproved
+	callTool("place_order unapproved trap", "place_order", map[string]any{"confirmation_id": pv.ConfirmationID})
+	callTool("place_order unknown-field trap", "place_order", map[string]any{"confirmation_id": pv.ConfirmationID, "state": "APPROVED"})
 	if demoSvc != nil && pv.ConfirmationID != "" {
 		demoSvc.approve(pv.ConfirmationID)
 	}
-	ordRes := callTool(13, "place_order", map[string]any{"confirmation_id": pv.ConfirmationID})
+	ordRes := callTool("place_order approved", "place_order", map[string]any{"confirmation_id": pv.ConfirmationID})
 	var ord mcp.PlaceOrderOutput
 	b, _ = json.Marshal(ordRes.StructuredContent)
 	_ = json.Unmarshal(b, &ord)
 	if ord.OrderID != "" {
-		callTool(14, "track_order", map[string]any{"order_id": ord.OrderID})
-		callTool(15, "cancel_order", map[string]any{"order_id": ord.OrderID})
+		callTool("track_order", "track_order", map[string]any{"order_id": ord.OrderID})
+		callTool("cancel_order", "cancel_order", map[string]any{"order_id": ord.OrderID})
 	}
 }
 
