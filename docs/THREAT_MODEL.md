@@ -1,8 +1,7 @@
 # Twiggy Genie — Threat Model (STRIDE)
 
-- **Owner:** Agent 5 (Independent Security & QA)
 - **Date:** 2026-12-21
-- **Status:** Phase 1 complete. Exact `SEC-nn` clause wording will be cross-checked once `docs/SPEC.md` (`SPEC v1.0`) is tagged.
+- **Status:** Draft. Exact `SEC-nn` clause wording will be cross-checked against final `docs/SPEC.md`.
 
 ---
 
