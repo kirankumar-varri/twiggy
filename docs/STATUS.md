@@ -26,5 +26,21 @@ Updated: 2026-12-21 by Agent 0.
   - Final ADRs for O1–O4
   - `SPEC v1.0` tag
 
-## Agents 1–5
+## Agent 1 (Go Backend, Commerce, Policy, Approval, GraphQL)
+- **State:** **BLOCKED (PREREQUISITES NOT MET)** — stopped immediately per prerequisite & STOP rules.
+- **Branch:** `agent1/e0-blocked`
+- **Report:** `docs/reports/agent1-e0-blocked.md`
+- **Prerequisites check:**
+  - `SPEC v1.0` git tag: **MISSING** (`git tag -l` empty)
+  - `docs/SPEC.md`: **MISSING**
+  - `contracts/`: **MISSING**
+  - `graph/schema/`: **MISSING**
+  - `go.mod`: **MISSING** (Agent 0 scaffold)
+  - Go 1.23+ toolchain: **MISSING** (`go` not on `PATH` or in `C:\Program Files\Go\bin\go.exe`)
+  - `docs/DATA_NOTES.md`: EXISTS
+  - Auth ADR: `docs/ADR/0001-auth-spike-draft.md` (Draft only — not finalized against `SPEC.md`)
+  - Postgres / `DATABASE_URL` (`.env`): **NOT CONFIGURED** (needed for integration tests)
+- **Action:** No feature code, migrations, or `go.mod` written. Ready to execute tasks 1–12 in order once Agent 0 tags `SPEC v1.0`, Go 1.23+ is installed, and contracts/SDL/migrations spec exist.
+
+## Agents 2–5
 - **State:** **HOLD** — do not start until Agent 0 tags `SPEC v1.0` and updates this board.
