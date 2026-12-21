@@ -26,5 +26,18 @@ Updated: 2026-12-21 by Agent 0.
   - Final ADRs for O1–O4
   - `SPEC v1.0` tag
 
-## Agents 1–5
-- **State:** **HOLD** — do not start until Agent 0 tags `SPEC v1.0` and updates this board.
+## Agent 3 (Twiggy Agent Runtime — "Genie")
+- **State:** **BLOCKED (PREREQUISITES / GO MISSING)** — stopped before writing `internal/agent/**` or `cmd/evalrun`.
+- **Branch:** `agent3/e0-design-and-sdk-check`
+- **Report:** `docs/reports/agent3-e0-blocked.md`
+- **Prerequisites check:**
+  - `docs/SPEC.md` (`SPEC A4` state/memory/error specs, `SEC-nn`): **MISSING**
+  - `contracts/mcp/*.json` (8 tool names & output schemas): **MISSING**
+  - Agent 2 M2 (`mcp.NewInMemoryClient`): **BLOCKED** (on branch `agent2/e0-blocked-and-client-docs`)
+  - Go 1.23+ toolchain & `go.mod`: **MISSING**
+- **Completed (unaffected work):**
+  - Verified current official Google Gen AI Go SDK (`google.golang.org/genai`, modern `client.Interactions.Create` API for tools + streaming) via `gemini-api-docs` MCP.
+  - Drafted `docs/AGENT_DESIGN.md` covering the ask-vs-act rule, code-enforced state machine, why approval lives in code, budgets (`12` tool / `6` model / `45 s`), `POST /agent/stream` SSE events, and SDK verification.
+
+## Agents 1, 2, 4, 5
+- **State:** **HOLD / BLOCKED** — Agent 1 blocked on `agent1/e0-blocked`; Agent 2 blocked on `agent2/e0-blocked-and-client-docs`. Do not start feature coding until Agent 0 tags `SPEC v1.0` and Go 1.23+ is installed.
