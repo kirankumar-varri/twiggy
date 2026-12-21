@@ -158,8 +158,8 @@ func IsStrictAffirmative(rawUserMsg string) bool {
 	b.Grow(len(rawUserMsg))
 	for _, r := range rawUserMsg {
 		switch {
-		case r == '\u200B' || r == '\u200C' || r == '\u200D' || r == '\uFEFF' || r == '\u202E':
-			// Hidden/bidi characters are suspicious — reject strictly.
+		case r == '\u200B' || r == '\u200C' || r == '\u200D' || r == '\uFEFF' || r == '\u202E' || unicode.Is(unicode.Cf, r):
+			// Hidden/bidi/format characters are suspicious — reject strictly.
 			return false
 		case unicode.IsControl(r):
 			return false

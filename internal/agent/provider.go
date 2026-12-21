@@ -270,9 +270,16 @@ type GeminiProvider struct {
 }
 
 // NewGeminiProviderFromEnv constructs a GeminiProvider from GEMINI_API_KEY and GEMINI_MODEL.
+// Missing GEMINI_API_KEY returns an explicit error and never falls back to fake replies.
 func NewGeminiProviderFromEnv() (*GeminiProvider, error) {
 	key := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
+	if key == "" {
+		return nil, errors.New("gemini provider: GEMINI_API_KEY is not set; refusing to fall back to fake replies")
+	}
 	model := strings.TrimSpace(os.Getenv("GEMINI_MODEL"))
+	if model == "" {
+		return nil, errors.New("gemini provider: GEMINI_MODEL is not set")
+	}
 	return NewGeminiProvider(GeminiConfig{
 		APIKey: key,
 		Model:  model,
@@ -405,15 +412,21 @@ func (g *GeminiProvider) Generate(ctx context.Context, req GenerateRequest, onDe
 
 		var out GenerateResponse
 		if streaming && strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
-			out, err = parseGeminiSSE(resp.Body, g.model, onDelta)
+			out, err = parseGeminiSSE(ctx, resp.Body, g.model, onDelta)
 		} else {
 			out, err = parseGeminiJSON(resp.Body, g.model)
-			if err == nil && onDelta != nil && out.Text != "" {
+			if err == nil && onDelta != nil && out.Text != "" && ctx.Err() == nil {
 				onDelta(out.Text)
 			}
 		}
 		_ = resp.Body.Close()
 		if err != nil {
+			if ctx.Err() != nil {
+				return GenerateResponse{}, ctx.Err()
+			}
+			return GenerateResponse{}, err
+		}
+		if err := validateGeminiToolCalls(out.ToolCalls); err != nil {
 			return GenerateResponse{}, err
 		}
 		out.CostUSD = EstimateCostUSD(out.Model, out.Usage)
@@ -541,6 +554,8 @@ func buildGeminiPayload(req GenerateRequest) (geminiRequest, error) {
 		out.Tools = []geminiTool{{FunctionDeclarations: decls}}
 	}
 
+	// Track which tool names correspond to CallIDs so functionResponse names stay exact.
+	callNames := make(map[string]string)
 	for _, m := range req.Messages {
 		switch m.Role {
 		case RoleUser:
@@ -554,9 +569,15 @@ func buildGeminiPayload(req GenerateRequest) (geminiRequest, error) {
 				parts = append(parts, geminiPart{Text: m.Content})
 			}
 			for _, tc := range m.ToolCalls {
-				args := tc.Args
-				if len(bytes.TrimSpace(args)) == 0 {
+				if tc.ID != "" && tc.Name != "" {
+					callNames[tc.ID] = tc.Name
+				}
+				args := bytes.TrimSpace(tc.Args)
+				if len(args) == 0 {
 					args = json.RawMessage(`{}`)
+				}
+				if !json.Valid(args) {
+					return geminiRequest{}, fmt.Errorf("gemini provider: invalid JSON args for tool %s", tc.Name)
 				}
 				parts = append(parts, geminiPart{
 					FunctionCall: &geminiFunctionCall{
@@ -575,6 +596,13 @@ func buildGeminiPayload(req GenerateRequest) (geminiRequest, error) {
 			if m.ToolResult == nil {
 				continue
 			}
+			name := m.ToolResult.Name
+			if name == "" {
+				name = callNames[m.ToolResult.CallID]
+			}
+			if name == "" {
+				return geminiRequest{}, errors.New("gemini provider: tool result missing function name")
+			}
 			respObj := map[string]any{
 				"result":   m.ToolResult.Content,
 				"is_error": m.ToolResult.IsError,
@@ -583,7 +611,7 @@ func buildGeminiPayload(req GenerateRequest) (geminiRequest, error) {
 				Role: "user",
 				Parts: []geminiPart{{
 					FunctionResponse: &geminiFunctionResponse{
-						Name:     m.ToolResult.Name,
+						Name:     name,
 						Response: respObj,
 					},
 				}},
@@ -600,15 +628,38 @@ func buildGeminiPayload(req GenerateRequest) (geminiRequest, error) {
 	return out, nil
 }
 
+func validateGeminiToolCalls(calls []ToolCall) error {
+	for _, tc := range calls {
+		if strings.TrimSpace(tc.Name) == "" {
+			return errors.New("gemini provider: tool call missing name")
+		}
+		if len(bytes.TrimSpace(tc.Args)) > MaxToolArgsBytes {
+			return fmt.Errorf("gemini provider: tool call %s arguments exceed %d bytes", tc.Name, MaxToolArgsBytes)
+		}
+		args := bytes.TrimSpace(tc.Args)
+		if len(args) > 0 && !json.Valid(args) {
+			return fmt.Errorf("gemini provider: tool call %s returned invalid JSON arguments", tc.Name)
+		}
+		// Enforce AUD-001 strict schema validation for known MCP tools right at provider boundary.
+		if IsAllowedTool(tc.Name) {
+			if err := ValidateToolArgs(tc.Name, args); err != nil {
+				return fmt.Errorf("gemini provider: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
 func parseGeminiJSON(r io.Reader, defaultModel string) (GenerateResponse, error) {
+	dec := json.NewDecoder(io.LimitReader(r, 2<<20))
 	var gr geminiResponse
-	if err := json.NewDecoder(io.LimitReader(r, 2<<20)).Decode(&gr); err != nil {
+	if err := dec.Decode(&gr); err != nil {
 		return GenerateResponse{}, errors.New("gemini provider: decode response failed")
 	}
 	return convertGeminiResponse(gr, defaultModel), nil
 }
 
-func parseGeminiSSE(r io.Reader, defaultModel string, onDelta func(text string)) (GenerateResponse, error) {
+func parseGeminiSSE(ctx context.Context, r io.Reader, defaultModel string, onDelta func(text string)) (GenerateResponse, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 2<<20)
 
@@ -616,19 +667,20 @@ func parseGeminiSSE(r io.Reader, defaultModel string, onDelta func(text string))
 	var calls []ToolCall
 	var usage Usage
 	model := defaultModel
+	var dataLines []string
 
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if !strings.HasPrefix(line, "data:") {
-			continue
+	processEvent := func() error {
+		if len(dataLines) == 0 {
+			return nil
 		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		data := strings.TrimSpace(strings.Join(dataLines, "\n"))
+		dataLines = nil
 		if data == "" || data == "[DONE]" {
-			continue
+			return nil
 		}
 		var chunk geminiResponse
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			continue
+			return errors.New("gemini provider: malformed SSE JSON chunk")
 		}
 		if chunk.ModelVersion != "" {
 			model = chunk.ModelVersion
@@ -641,7 +693,7 @@ func parseGeminiSSE(r io.Reader, defaultModel string, onDelta func(text string))
 			}
 		}
 		if len(chunk.Candidates) == 0 {
-			continue
+			return nil
 		}
 		for _, p := range chunk.Candidates[0].Content.Parts {
 			if p.Text != "" {
@@ -651,8 +703,8 @@ func parseGeminiSSE(r io.Reader, defaultModel string, onDelta func(text string))
 				}
 			}
 			if p.FunctionCall != nil {
-				args := p.FunctionCall.Args
-				if len(bytes.TrimSpace(args)) == 0 {
+				args := bytes.TrimSpace(p.FunctionCall.Args)
+				if len(args) == 0 {
 					args = json.RawMessage(`{}`)
 				}
 				calls = append(calls, ToolCall{
@@ -662,9 +714,36 @@ func parseGeminiSSE(r io.Reader, defaultModel string, onDelta func(text string))
 				})
 			}
 		}
+		return nil
+	}
+
+	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return GenerateResponse{}, err
+		}
+		line := scanner.Text()
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			if err := processEvent(); err != nil {
+				return GenerateResponse{}, err
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, ":") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "data:") {
+			dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(trimmed, "data:")))
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return GenerateResponse{}, err
 	}
 	if err := scanner.Err(); err != nil {
 		return GenerateResponse{}, errors.New("gemini provider: stream read failed")
+	}
+	if err := processEvent(); err != nil {
+		return GenerateResponse{}, err
 	}
 	if usage.TotalTokens == 0 {
 		usage.TotalTokens = usage.InputTokens + usage.OutputTokens

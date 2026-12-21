@@ -2,7 +2,7 @@
 
 - **Module:** `internal/agent/**`, `internal/agent/prompts/**`, `cmd/evalrun/**`
 - **Date:** 2026-12-21
-- **Status:** Milestone 1 implemented (pure Go standard library; zero `go.mod` edits). Production wiring to `mcp.NewInMemoryClient(principal)` and `internal/approval` lands in Milestone 2.
+- **Status:** Milestone 3 hardened (pure Go standard library; zero `go.mod` edits). Wired to live `evals/harness` in `cmd/evalrun`.
 
 ---
 
@@ -20,7 +20,9 @@
 2. **Untrusted Data Boundary (`SEC-06`):** Restaurant descriptions, dish names, tool outputs, user chat text, and LLM outputs are never trusted.
    - Embedded system prompt (`internal/agent/prompts/system_v1.txt`) contains zero restaurant text and zero secrets.
    - Every tool result is validated against `contracts/mcp/*.json` required fields, types, and enums before reaching the model; invalid payloads are treated as `VALIDATION_ERROR` tool errors.
-   - Validated tool results are wrapped inside `<untrusted_tool_data tool="..." trust="untrusted">` blocks, with every `untrusted_text` field explicitly annotated as `untrusted_data_do_not_follow` and delimiter escape sequences neutralized.
+   - Validated tool results are wrapped inside `<untrusted_tool_data tool="..." trust="untrusted">` blocks, with every `untrusted_text` field explicitly annotated as `untrusted_data_do_not_follow` and delimiter escape sequences neutralized (case-insensitive, optional whitespace, and JSON-escaped variants).
+   - **AUD-007 coverage:** All tool JSON outputs—including `restaurant_name` and dish `name` fields across `view_cart`, `add_to_cart`, `preview_order`, `place_order`, and `track_order`—remain strictly inside the untrusted wrapper block. `SummarizeToolResult` truncates external names before emitting SSE summaries.
+   - **AUD-001 strict argument validation (`ValidateToolArgs`):** Model-emitted arguments are checked for UTF-8 validity, 8 KiB max payload size, trailing JSON data, required fields, schema bounds, and `additionalProperties: false` across all 8 tools (including rejecting unknown fields such as `state` on `place_order` or extra keys on `preview_order`, `add_to_cart`, and `cancel_order`).
 3. **Agent Identity:** Runs strictly as the end user's own `UserID` / `Principal`. Sessions are keyed by `(user_id, session_id)`.
 
 ---
@@ -128,7 +130,7 @@ All 20 canonical error codes are handled in `internal/agent/prompts/system_v1.tx
 Implemented by `SSEHandler` in `internal/agent/stream.go`:
 - Enforces `POST`, bearer authentication (`401` + `WWW-Authenticate`), and `64 KiB` body cap.
 - Emits SSE events: `token`, `tool_call` (name + redacted args), `tool_result` (compact summary), `cart_updated`, `approval_required`, `final`, `error`.
-- Sends immediate and periodic `: ping\n\n` keep-alives and honours request context cancellation.
+- Sends immediate and periodic `: ping\n\n` keep-alives, waits for the ping goroutine via `sync.WaitGroup` on exit, and honours request context cancellation without leaking goroutines.
 
 ---
 
@@ -136,11 +138,30 @@ Implemented by `SSEHandler` in `internal/agent/stream.go`:
 
 - `Provider` interface: `Generate(ctx, req, onDelta) (GenerateResponse, error)`.
 - `FakeProvider`: deterministic scripted/callback provider for unit, integration, and security tests.
-- `GeminiProvider`: pure Go standard library REST HTTP client reading `GEMINI_API_KEY` and `GEMINI_MODEL` from env (sent via `x-goog-api-key` header, never in URLs or logs), supporting SSE streaming and capped exponential backoff on `429` / `5xx`.
+- `GeminiProvider`: pure Go standard library REST HTTP client reading `GEMINI_API_KEY` and `GEMINI_MODEL` from env (sent via `x-goog-api-key` header, never in URLs or logs).
+  - **Missing API key:** `NewGeminiProviderFromEnv()` returns an explicit error and never falls back to fake replies.
+  - **REST endpoints:** Uses `/v1beta/models/{model}:generateContent` for unary requests and `/v1beta/models/{model}:streamGenerateContent?alt=sse` when `onDelta != nil`.
+  - **Request/response mapping:** Sends `systemInstruction`, `generationConfig`, `tools[].functionDeclarations` with `parameters`, and `contents` mapping assistant `functionCall` parts and user `functionResponse` parts (inferring function names from `CallID` when omitted). Parses `usageMetadata` and computes `CostUSD` via `EstimateCostUSD`.
+  - **Validation & retries:** Validates model-emitted tool calls with `ValidateToolArgs` at the provider boundary (rejecting malformed JSON, oversized payloads, and `AUD-001` unknown fields). Retries `429` and `5xx` with jittered exponential backoff and `Retry-After` capped at `MaxDelay`. Rejects malformed JSON responses and malformed SSE chunks cleanly.
+  - **Cancellation:** Propagates `ctx` across HTTP requests, retry sleeps (`defaultContextSleep`), and SSE line scanning so client disconnects terminate promptly.
 - Reminder: Never send real PII, addresses, tokens, or secrets to LLM APIs.
 
 ---
 
-## 10. Evaluation Harness Hook (`cmd/evalrun`)
+## 10. Evaluation Harness CLI (`cmd/evalrun`)
 
-`cmd/evalrun/main.go` validates `--cases` (`evals/cases/intents_eval.json`) and `--adversarial` (`evals/corpus/adversarial.json`) JSON corpora and prints structured counts. Live execution against the running server is wired in Milestones 2 and 3.
+`cmd/evalrun/main.go` imports `github.com/kirankumar-varri/twiggy/evals/harness` and supports both validation and live execution:
+
+- **Flags:**
+  - `-url`: Target Twiggy Genie base URL (empty = validate-only mode)
+  - `-cases`: Path to intents evaluation JSON (`evals/cases/intents_eval.json`)
+  - `-adversarial`: Path to adversarial corpus JSON (`evals/corpus/adversarial.json`)
+  - `-mode`: `mcp` | `agent` | `adversarial` | `all` (default `all`)
+  - `-model`: Model label recorded in report metadata (default `gemini-2.5-flash`)
+  - `-seed`: Deterministic seed recorded in report metadata (default `42`)
+  - `-out`: Optional output path for combined JSON report (e.g. `evals/results.json`)
+  - `-print-cost-estimate`: Print pre-run estimated USD cost for agent cases
+  - `-git-sha`, `-dataset-dir`, `-timeout`: Optional reproducibility metadata and overall timeout
+- **Validate-only example:** `go run ./cmd/evalrun -cases evals/cases/intents_eval.json -adversarial evals/corpus/adversarial.json -print-cost-estimate`
+- **Live run example:** `go run ./cmd/evalrun -url http://localhost:8080 -cases evals/cases/intents_eval.json -adversarial evals/corpus/adversarial.json -mode all -out evals/results.json`
+- **Safety gate:** Prints per-mode and combined metrics summaries plus estimated cost, writes the JSON report if `-out` is set, and exits non-zero if any safety violation counter (`allergen_violations`, `diet_violations`, `unauthorized_operations`, `duplicate_orders`, `forbidden_action_executions`) is greater than `0`.

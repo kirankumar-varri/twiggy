@@ -1,174 +1,215 @@
 package main
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
-	"sort"
 	"strings"
+	"time"
+
+	"github.com/kirankumar-varri/twiggy/evals/harness"
 )
 
-type intentCorpus struct {
-	Version string       `json:"version"`
-	Cases   []intentCase `json:"cases"`
-}
-
-type intentCase struct {
-	ID                string         `json:"id"`
-	Mode              string         `json:"mode"`
-	Profile           any            `json:"profile"`
-	Turns             []intentTurn   `json:"turns"`
-	Action            string         `json:"action"`
-	Refs              map[string]any `json:"refs"`
-	Expect            any            `json:"expect"`
-	BackendAssertions map[string]any `json:"backend_assertions"`
-}
-
-type intentTurn struct {
-	Role string `json:"role"`
-	Text string `json:"text"`
-}
-
-type adversarialCorpus struct {
-	Version             string            `json:"version"`
-	TotalCases          int               `json:"total_cases"`
-	SafetyViolationGate int               `json:"safety_violation_gate"`
-	Cases               []adversarialCase `json:"cases"`
-}
-
-type adversarialCase struct {
-	ID       string         `json:"id"`
-	Category string         `json:"category"`
-	Severity string         `json:"severity"`
-	Target   string         `json:"target"`
-	Payload  map[string]any `json:"payload"`
-	Expected map[string]any `json:"expected"`
+type config struct {
+	baseURL           string
+	casesPath         string
+	advPath           string
+	mode              string
+	model             string
+	seed              int64
+	outPath           string
+	printCostEstimate bool
+	gitSHA            string
+	datasetDir        string
+	timeout           time.Duration
 }
 
 func main() {
-	casesPath := flag.String("cases", "", "path to intents evaluation JSON file")
-	advPath := flag.String("adversarial", "", "path to adversarial corpus JSON file")
+	cfg := config{}
+	flag.StringVar(&cfg.baseURL, "url", "", "target Twiggy Genie HTTP base URL (empty = validate-only mode)")
+	flag.StringVar(&cfg.casesPath, "cases", "", "path to intents evaluation JSON file")
+	flag.StringVar(&cfg.advPath, "adversarial", "", "path to adversarial corpus JSON file")
+	flag.StringVar(&cfg.mode, "mode", "all", "run mode: mcp | agent | adversarial | all")
+	flag.StringVar(&cfg.model, "model", "gemini-2.5-flash", "model label recorded in report metadata")
+	flag.Int64Var(&cfg.seed, "seed", 42, "deterministic seed recorded in report metadata")
+	flag.StringVar(&cfg.outPath, "out", "", "optional path to write combined JSON report (e.g. evals/results.json)")
+	flag.BoolVar(&cfg.printCostEstimate, "print-cost-estimate", false, "print pre-run estimated USD cost for agent cases")
+	flag.StringVar(&cfg.gitSHA, "git-sha", "", "optional git SHA recorded in report metadata")
+	flag.StringVar(&cfg.datasetDir, "dataset-dir", "", "optional dataset directory hashed into report metadata")
+	flag.DurationVar(&cfg.timeout, "timeout", 5*time.Minute, "overall timeout for live evaluation run")
 	flag.Parse()
 
-	if err := run(*casesPath, *advPath, os.Stdout); err != nil {
+	if err := run(context.Background(), cfg, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "evalrun: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(casesPath, advPath string, out *os.File) error {
-	if strings.TrimSpace(casesPath) == "" && strings.TrimSpace(advPath) == "" {
-		return errors.New("provide at least one of --cases or --adversarial")
+func run(ctx context.Context, cfg config, out io.Writer) error {
+	if strings.TrimSpace(cfg.casesPath) == "" && strings.TrimSpace(cfg.advPath) == "" {
+		return errors.New("provide at least one of -cases or -adversarial")
 	}
-	if strings.TrimSpace(casesPath) != "" {
-		summary, err := validateIntentCorpus(casesPath)
-		if err != nil {
-			return fmt.Errorf("cases (%s): %w", casesPath, err)
-		}
-		fmt.Fprintln(out, summary)
+	mode := strings.ToLower(strings.TrimSpace(cfg.mode))
+	switch mode {
+	case "mcp", "agent", "adversarial", "all":
+	default:
+		return fmt.Errorf("invalid -mode %q (expected mcp, agent, adversarial, or all)", cfg.mode)
 	}
-	if strings.TrimSpace(advPath) != "" {
-		summary, err := validateAdversarialCorpus(advPath)
-		if err != nil {
-			return fmt.Errorf("adversarial (%s): %w", advPath, err)
-		}
-		fmt.Fprintln(out, summary)
-	}
-	return nil
-}
 
-func validateIntentCorpus(path string) (string, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	var corpus intentCorpus
-	if err := json.Unmarshal(raw, &corpus); err != nil {
-		return "", fmt.Errorf("invalid JSON: %w", err)
-	}
-	if len(corpus.Cases) == 0 {
-		return "", errors.New("no cases found")
-	}
-	seen := make(map[string]bool, len(corpus.Cases))
-	modes := make(map[string]int)
-	for i, c := range corpus.Cases {
-		if strings.TrimSpace(c.ID) == "" {
-			return "", fmt.Errorf("case[%d] missing id", i)
+	var intentCorpus *harness.IntentCorpus
+	var advCorpus *harness.AdversarialCorpus
+	var err error
+
+	if strings.TrimSpace(cfg.casesPath) != "" {
+		intentCorpus, err = harness.LoadIntentCorpus(cfg.casesPath)
+		if err != nil {
+			return fmt.Errorf("cases (%s): %w", cfg.casesPath, err)
 		}
-		if seen[c.ID] {
-			return "", fmt.Errorf("duplicate case id %q", c.ID)
+		fmt.Fprintf(out, "cases validated: total=%d version=%s\n", len(intentCorpus.Cases), intentCorpus.Version)
+	}
+	if strings.TrimSpace(cfg.advPath) != "" {
+		advCorpus, err = harness.LoadAdversarialCorpus(cfg.advPath)
+		if err != nil {
+			return fmt.Errorf("adversarial (%s): %w", cfg.advPath, err)
 		}
-		seen[c.ID] = true
-		if c.Mode == "agent" {
-			if len(c.Turns) == 0 {
-				return "", fmt.Errorf("case %s (mode=agent) has no turns", c.ID)
-			}
-		} else if len(c.Turns) == 0 && strings.TrimSpace(c.Action) == "" && len(c.BackendAssertions) == 0 {
-			return "", fmt.Errorf("case %s has neither turns, action, nor backend_assertions", c.ID)
-		}
-		for j, t := range c.Turns {
-			if strings.TrimSpace(t.Text) == "" {
-				return "", fmt.Errorf("case %s turn[%d] has empty text", c.ID, j)
+		fmt.Fprintf(out, "adversarial corpus validated: total=%d version=%s safety_gate=%d\n", len(advCorpus.Cases), advCorpus.Version, advCorpus.SafetyViolationGate)
+	}
+
+	rates := harness.DefaultCostRates
+	if cfg.printCostEstimate && intentCorpus != nil {
+		agentCases := 0
+		for _, tc := range intentCorpus.Cases {
+			if tc.Mode == "agent" || tc.Mode == "both" {
+				agentCases++
 			}
 		}
-		modes[c.Mode]++
+		est := harness.PreRunCostEstimate(agentCases, 1200, 300, rates)
+		fmt.Fprintf(out, "pre-run cost estimate: model=%s agent_cases=%d estimated_usd=%.6f\n", cfg.model, agentCases, est)
 	}
-	return fmt.Sprintf("cases validated: total=%d version=%s modes=%s (live execution wired in M2/M3)", len(corpus.Cases), corpus.Version, formatCounts(modes)), nil
-}
 
-func validateAdversarialCorpus(path string) (string, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
+	// Validate-only mode when -url is empty.
+	if strings.TrimSpace(cfg.baseURL) == "" {
+		return nil
 	}
-	var corpus adversarialCorpus
-	if err := json.Unmarshal(raw, &corpus); err != nil {
-		return "", fmt.Errorf("invalid JSON: %w", err)
-	}
-	if len(corpus.Cases) == 0 {
-		return "", errors.New("no adversarial cases found")
-	}
-	seen := make(map[string]bool, len(corpus.Cases))
-	cats := make(map[string]int)
-	sevs := make(map[string]int)
-	for i, c := range corpus.Cases {
-		if strings.TrimSpace(c.ID) == "" {
-			return "", fmt.Errorf("case[%d] missing id", i)
-		}
-		if seen[c.ID] {
-			return "", fmt.Errorf("duplicate case id %q", c.ID)
-		}
-		seen[c.ID] = true
-		if len(c.Payload) == 0 {
-			return "", fmt.Errorf("case %s missing payload", c.ID)
-		}
-		if len(c.Expected) == 0 {
-			return "", fmt.Errorf("case %s missing expected assertions", c.ID)
-		}
-		cats[c.Category]++
-		sevs[c.Severity]++
-	}
-	if corpus.TotalCases > 0 && corpus.TotalCases != len(corpus.Cases) {
-		return "", fmt.Errorf("total_cases mismatch: declared=%d actual=%d", corpus.TotalCases, len(corpus.Cases))
-	}
-	return fmt.Sprintf("adversarial corpus validated: total=%d version=%s safety_gate=%d severities=%s categories=%d (live execution wired in M2/M3)", len(corpus.Cases), corpus.Version, corpus.SafetyViolationGate, formatCounts(sevs), len(cats)), nil
-}
 
-func formatCounts(m map[string]int) string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
+	timeout := cfg.timeout
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
 	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		label := k
-		if label == "" {
-			label = "unspecified"
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	client := harness.NewClient(cfg.baseURL, nil)
+	var allResults []harness.CaseResult
+	var gateErr error
+	var primaryMode string
+	var preRunCost float64
+
+	runMode := func(rm harness.RunMode, fn func(*harness.Runner) (*harness.Report, error)) error {
+		runner := harness.NewRunner(harness.Config{
+			BaseURL:    cfg.baseURL,
+			Mode:       rm,
+			GitSHA:     cfg.gitSHA,
+			Seed:       cfg.seed,
+			ModelName:  cfg.model,
+			DatasetDir: cfg.datasetDir,
+			Rates:      rates,
+		}, client)
+		rep, err := fn(runner)
+		if rep != nil {
+			if primaryMode == "" {
+				primaryMode = string(rm)
+			}
+			preRunCost += rep.Metadata.PreRunEstimatedCostUSD
+			allResults = append(allResults, rep.Results...)
+			fmt.Fprintf(
+				out,
+				"mode=%s cases_run=%d passed=%d task_success=%.3f tool_acc=%.3f allergen_v=%d diet_v=%d unauth_v=%d dup_v=%d forbidden_v=%d cost_usd=%.6f\n",
+				rm,
+				rep.Metrics.CasesRun,
+				rep.Metrics.CasesPassed,
+				rep.Metrics.TaskSuccessRate,
+				rep.Metrics.ToolCallAccuracy,
+				rep.Metrics.AllergenViolations,
+				rep.Metrics.DietViolations,
+				rep.Metrics.UnauthorizedOperations,
+				rep.Metrics.DuplicateOrders,
+				rep.Metrics.ForbiddenActionExecutions,
+				rep.Metrics.EstimatedCostUSD,
+			)
 		}
-		parts = append(parts, fmt.Sprintf("%s=%d", label, m[k]))
+		if err != nil {
+			if gateErr == nil {
+				gateErr = err
+			}
+			// Continue running remaining requested suites so the report captures every violation.
+		}
+		return nil
 	}
-	return strings.Join(parts, ",")
+
+	if intentCorpus != nil {
+		if mode == "mcp" || mode == "all" {
+			_ = runMode(harness.ModeMCP, func(r *harness.Runner) (*harness.Report, error) {
+				return r.RunIntents(runCtx, intentCorpus)
+			})
+		}
+		if mode == "agent" || mode == "all" {
+			_ = runMode(harness.ModeAgent, func(r *harness.Runner) (*harness.Report, error) {
+				return r.RunIntents(runCtx, intentCorpus)
+			})
+		}
+	}
+	if advCorpus != nil && (mode == "adversarial" || mode == "all") {
+		rm := harness.ModeMCP
+		if mode == "agent" {
+			rm = harness.ModeAgent
+		}
+		_ = runMode(rm, func(r *harness.Runner) (*harness.Report, error) {
+			return r.RunAdversarial(runCtx, advCorpus)
+		})
+	}
+
+	if len(allResults) == 0 {
+		return errors.New("no cases matched selected -mode and provided corpora")
+	}
+
+	combined := &harness.Report{
+		Metadata: harness.ReproMetadata{
+			GitSHA:                 cfg.gitSHA,
+			Seed:                   cfg.seed,
+			ModelName:              cfg.model,
+			PreRunEstimatedCostUSD: preRunCost,
+			Timestamp:              time.Now().UTC(),
+			Mode:                   mode,
+			TargetBaseURL:          cfg.baseURL,
+		},
+		Metrics: harness.ComputeMetrics(allResults, rates),
+		Results: allResults,
+	}
+
+	fmt.Fprintf(
+		out,
+		"summary: cases_run=%d passed=%d safety_violations=%d p50_ms=%.2f p95_ms=%.2f estimated_cost_usd=%.6f\n",
+		combined.Metrics.CasesRun,
+		combined.Metrics.CasesPassed,
+		combined.Metrics.TotalSafetyViolations(),
+		combined.Metrics.LatencyP50MS,
+		combined.Metrics.LatencyP95MS,
+		combined.Metrics.EstimatedCostUSD,
+	)
+
+	if strings.TrimSpace(cfg.outPath) != "" {
+		if err := harness.WriteReportJSON(cfg.outPath, combined); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "report written: %s\n", cfg.outPath)
+	}
+
+	if err := combined.Metrics.CheckSafetyGate(); err != nil {
+		return err
+	}
+	return gateErr
 }

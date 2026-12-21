@@ -100,7 +100,10 @@ func (h *SSEHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer ticker.Stop()
 
 	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		for {
 			select {
 			case <-done:
@@ -113,6 +116,10 @@ func (h *SSEHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	}()
+	defer func() {
+		close(done)
+		wg.Wait()
 	}()
 
 	emit := func(ev Event) {
@@ -133,5 +140,4 @@ func (h *SSEHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Profile:     req.Profile,
 		AppApproval: req.AppApproval,
 	}, emit)
-	close(done)
 }
