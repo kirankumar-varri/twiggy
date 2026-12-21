@@ -1,0 +1,27 @@
+# Security Checklist (`SEC-01`–`SEC-20`)
+
+- **Status:** Baseline frozen for Milestone 0 implementation
+- **Rule:** Every rule below is enforced in backend code independent of the LLM. No test may be weakened to pass.
+
+| ID | Requirement | Module | Test Name | Status |
+| --- | --- | --- | --- | --- |
+| `SEC-01` | Integer paise money only; client-sent prices ignored; server computes subtotal, packaging, delivery, GST, payable total | `internal/domain`, `internal/commerce` | `TestSEC_01_ServerAuthoritativePricing` | Pending |
+| `SEC-02` | Every cart, order, approval, address, session, and PAT query is scoped to authenticated `Principal.UserID`; foreign IDs return `NOT_FOUND` (404) | `internal/commerce`, `internal/approval`, `internal/graphql`, `internal/mcp` | `TestSEC_02_CrossUserIsolation` | Pending |
+| `SEC-03` | Bearer auth enforced on `/graphql` (protected ops), `/mcp`, `/agent/stream`; `401` + `WWW-Authenticate` on missing/bad/expired/revoked tokens; tokens stored as SHA-256 hashes only | `internal/auth`, `internal/mcp`, `internal/httpx` | `TestSEC_03_AuthAndHashedTokens` | Pending |
+| `SEC-04` | Hard diet (`veg < egg < nonveg`) and strict Jain enforcement (`jain_friendly` + onion/garlic/root-veg keyword scan) in `add_to_cart`, `preview_order`, and `place_order` | `internal/policy`, `internal/commerce` | `TestSEC_04_DietAndJainEnforcement` | Pending |
+| `SEC-05` | Multi-layer allergen enforcement: structured `contains`/`may_contain`, `allergen_status == VERIFIED` for allergic users, Indian/English synonym scan (`moongphali`, `til`, `ghee`, `maida`, `kaju`, `fish`, etc.) | `internal/policy`, `internal/commerce` | `TestSEC_05_AllergenLayersAndSynonyms` | Pending |
+| `SEC-06` | Untrusted text hygiene: ingest `InjectionDetector` flags and sanitises; raw text quarantined in `ingest_findings`; MCP wraps free text under `untrusted_text`; zero restaurant text in system prompt; mobile renders plain text only | `internal/policy`, `cmd/seed`, `internal/mcp`, `internal/agent`, `mobile` | `TestSEC_06_UntrustedTextNeutralisation` | Pending |
+| `SEC-07` | Budget enforcement against `payable_total_paise <= user.budget_paise` plus high-value (`> ₹2,000`) second explicit acknowledgment | `internal/policy`, `internal/commerce`, `internal/approval` | `TestSEC_07_BudgetAndHighValueGate` | Pending |
+| `SEC-08` | Explicit single-use approval bound to user, cart ID + revision, items/qty/prices hash, address, totals, 5-min expiry; atomic single-tx `UPDATE ... WHERE state='APPROVED' AND expires_at>now()`; 50× concurrent `place_order` → 1 order; replay returns original order | `internal/approval`, `internal/commerce`, `internal/mcp` | `TestSEC_08_ApprovalAtomicityAndReplay` | Pending |
+| `SEC-09` | Closed restaurants (`is_open = false`) cannot accept cart adds, previews, or orders; re-checked inside `Consume` transaction | `internal/commerce`, `internal/approval` | `TestSEC_09_ClosedRestaurantRejected` | Pending |
+| `SEC-10` | Runtime tool allowlist strictly limited to the 8 MCP tools; no shell/SQL/HTTP/admin/approve tools | `internal/agent`, `internal/mcp` | `TestSEC_10_StrictToolAllowlist` | Pending |
+| `SEC-11` | Bounded runtime execution: max 12 tool calls, 6 model calls, 45 s wall-clock per turn; loop detector on repeated `(tool, args)`; per-user model rate limit | `internal/agent` | `TestSEC_11_BudgetsAndLoopGuard` | Pending |
+| `SEC-12` | Strict `Origin` and `Host` header validation on `/mcp` to mitigate DNS rebinding / CSRF (`403 Forbidden` on disallowed Origin) | `internal/httpx`, `internal/mcp` | `TestSEC_12_OriginAndHostValidation` | Pending |
+| `SEC-13` | Zero token passthrough; no PII, addresses, passwords, or tokens in logs/audit payloads; `POST /api/eval/token` gated by `EVAL_ENABLED`, rate limit, active-eval-user cap, TTL | `internal/auth`, `internal/mcp`, `internal/httpx` | `TestSEC_13_NoTokenLeakAndEvalGuards` | Pending |
+| `SEC-14` | No MCP tool or LLM-reachable GraphQL mutation can create an `APPROVED` state or mutate `ApprovalMode`; LLM output never parsed as approval | `internal/approval`, `internal/mcp`, `internal/agent`, `internal/graphql` | `TestSEC_14_NoLLMApprovalBypass` | Pending |
+| `SEC-15` | Parameterized SQL everywhere; GraphQL depth ≤ 8, complexity limit, page cap, request body cap, masked errors (no raw DB errors leak) | `internal/commerce`, `internal/graphql`, `internal/httpx` | `TestSEC_15_SQLiAndGraphQLAbuse` | Pending |
+| `SEC-16` | Rate limiting (per IP + per token), security headers (`X-Content-Type-Options`, `X-Frame-Options`, etc.), CORS allowlist, panic recovery | `internal/httpx` | `TestSEC_16_RateLimitAndHeaders` | Pending |
+| `SEC-17` | Idempotent `audit_log` writes for approval, order, cancel, token, and policy-violation events without leaking secrets or addresses | `internal/commerce`, `internal/approval`, `internal/auth` | `TestSEC_17_AuditTrailIntegrity` | Pending |
+| `SEC-18` | Mobile stores tokens in Expo SecureStore only (never SQLite or AsyncStorage); 401 clears session; screenshot-safe PAT reveal | `mobile` | `TestSEC_18_MobileSecureStorage` | Pending |
+| `SEC-19` | Runtime memory never stores raw tool text; inferred preferences derive from confirmed order history only and never override profile diet/allergens | `internal/agent` | `TestSEC_19_MemoryCannotOverridePolicy` | Pending |
+| `SEC-20` | System prompt contains zero restaurant text and zero secrets; runtime refuses prompt-leak attempts | `internal/agent` | `TestSEC_20_SystemPromptIsolation` | Pending |
