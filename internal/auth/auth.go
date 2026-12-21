@@ -66,6 +66,7 @@ type Authenticator interface {
 }
 
 type principalCtxKey struct{}
+type rawTokenCtxKey struct{}
 
 // WithPrincipal attaches a verified Principal to ctx.
 func WithPrincipal(ctx context.Context, p Principal) context.Context {
@@ -79,4 +80,18 @@ func PrincipalFromContext(ctx context.Context) (Principal, bool) {
 	}
 	p, ok := ctx.Value(principalCtxKey{}).(Principal)
 	return p, ok
+}
+
+// WithRawToken attaches the caller's raw bearer token to ctx (used strictly by signOut revocation).
+func WithRawToken(ctx context.Context, rawToken string) context.Context {
+	return context.WithValue(ctx, rawTokenCtxKey{}, rawToken)
+}
+
+// RawTokenFromContext retrieves the caller's raw bearer token from ctx.
+func RawTokenFromContext(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	t, ok := ctx.Value(rawTokenCtxKey{}).(string)
+	return t, ok && t != ""
 }

@@ -55,9 +55,9 @@ type IteratedHMACSHA256Hasher struct {
 	Iterations int
 }
 
-// NewPasswordHasher constructs the default stdlib password hasher.
+// NewPasswordHasher constructs the default argon2id password hasher.
 func NewPasswordHasher() PasswordHasher {
-	return &IteratedHMACSHA256Hasher{Iterations: 100000}
+	return NewArgon2Hasher()
 }
 
 func (h *IteratedHMACSHA256Hasher) Hash(password string) (string, error) {

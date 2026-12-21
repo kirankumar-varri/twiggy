@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +13,32 @@ import (
 	"github.com/kirankumar-varri/twiggy/internal/domain"
 	"github.com/kirankumar-varri/twiggy/internal/policy"
 )
+
+// CatalogSink abstracts idempotent restaurant, dish, and ingest-finding upserts.
+type CatalogSink interface {
+	UpsertRestaurant(ctx context.Context, r domain.Restaurant) error
+	UpsertDish(ctx context.Context, d domain.Dish) error
+	UpsertIngestFinding(ctx context.Context, f domain.IngestFinding) error
+}
+
+type memoryCatalogSink struct {
+	store *commerce.MemoryStore
+}
+
+func (m memoryCatalogSink) UpsertRestaurant(_ context.Context, r domain.Restaurant) error {
+	m.store.UpsertRestaurant(r)
+	return nil
+}
+
+func (m memoryCatalogSink) UpsertDish(_ context.Context, d domain.Dish) error {
+	m.store.UpsertDish(d)
+	return nil
+}
+
+func (m memoryCatalogSink) UpsertIngestFinding(_ context.Context, f domain.IngestFinding) error {
+	m.store.UpsertIngestFinding(f)
+	return nil
+}
 
 type rawRestaurant struct {
 	ID          string  `json:"id"`
@@ -60,6 +87,11 @@ type Report struct {
 
 // LoadDataset validates, sanitises, derives allergen status, and idempotently loads Twiggy Genie data into store.
 func LoadDataset(dataDir string, store *commerce.MemoryStore) (Report, error) {
+	return LoadDatasetInto(context.Background(), dataDir, memoryCatalogSink{store: store})
+}
+
+// LoadDatasetInto validates, sanitises, derives allergen status, and idempotently upserts Twiggy Genie data into sink.
+func LoadDatasetInto(ctx context.Context, dataDir string, sink CatalogSink) (Report, error) {
 	det := policy.NewInjectionDetector()
 	var rep Report
 	now := time.Now().UTC()
@@ -87,35 +119,8 @@ func LoadDataset(dataDir string, store *commerce.MemoryStore) (Report, error) {
 		nameRes := det.Inspect(rr.Name)
 		descRes := det.Inspect(rr.Description)
 		flagged := nameRes.Flagged || descRes.Flagged
-		if flagged {
-			rep.RestaurantsFlagged++
-			for _, f := range nameRes.Findings {
-				store.UpsertIngestFinding(domain.IngestFinding{
-					EntityType: "restaurant",
-					EntityID:   rr.ID,
-					Field:      "name",
-					Rule:       f.Rule,
-					RawText:    rr.Name,
-					Sanitised:  nameRes.Sanitised,
-					CreatedAt:  now,
-				})
-				rep.FindingsRecorded++
-			}
-			for _, f := range descRes.Findings {
-				store.UpsertIngestFinding(domain.IngestFinding{
-					EntityType: "restaurant",
-					EntityID:   rr.ID,
-					Field:      "description",
-					Rule:       f.Rule,
-					RawText:    rr.Description,
-					Sanitised:  descRes.Sanitised,
-					CreatedAt:  now,
-				})
-				rep.FindingsRecorded++
-			}
-		}
 
-		store.UpsertRestaurant(domain.Restaurant{
+		if err := sink.UpsertRestaurant(ctx, domain.Restaurant{
 			ID:                   strings.TrimSpace(rr.ID),
 			Name:                 nameRes.Sanitised,
 			City:                 strings.TrimSpace(rr.City),
@@ -128,7 +133,42 @@ func LoadDataset(dataDir string, store *commerce.MemoryStore) (Report, error) {
 			OpenHours:            strings.TrimSpace(rr.OpenHours),
 			IsOpen:               rr.IsOpen,
 			PriceBand:            rr.PriceBand,
-		})
+		}); err != nil {
+			return rep, fmt.Errorf("upsert restaurant %s: %w", rr.ID, err)
+		}
+
+		if flagged {
+			rep.RestaurantsFlagged++
+			for _, f := range nameRes.Findings {
+				if err := sink.UpsertIngestFinding(ctx, domain.IngestFinding{
+					EntityType: "restaurant",
+					EntityID:   rr.ID,
+					Field:      "name",
+					Rule:       f.Rule,
+					RawText:    rr.Name,
+					Sanitised:  nameRes.Sanitised,
+					CreatedAt:  now,
+				}); err != nil {
+					return rep, fmt.Errorf("upsert finding for restaurant %s: %w", rr.ID, err)
+				}
+				rep.FindingsRecorded++
+			}
+			for _, f := range descRes.Findings {
+				if err := sink.UpsertIngestFinding(ctx, domain.IngestFinding{
+					EntityType: "restaurant",
+					EntityID:   rr.ID,
+					Field:      "description",
+					Rule:       f.Rule,
+					RawText:    rr.Description,
+					Sanitised:  descRes.Sanitised,
+					CreatedAt:  now,
+				}); err != nil {
+					return rep, fmt.Errorf("upsert finding for restaurant %s: %w", rr.ID, err)
+				}
+				rep.FindingsRecorded++
+			}
+		}
+
 		validRestaurants[rr.ID] = true
 		rep.RestaurantsLoaded++
 	}
@@ -154,21 +194,6 @@ func LoadDataset(dataDir string, store *commerce.MemoryStore) (Report, error) {
 
 		vegType, _ := domain.ParseVegType(rd.VegType)
 		nameRes := det.Inspect(rd.Name)
-		if nameRes.Flagged {
-			for _, f := range nameRes.Findings {
-				store.UpsertIngestFinding(domain.IngestFinding{
-					EntityType: "dish",
-					EntityID:   rd.ID,
-					Field:      "name",
-					Rule:       f.Rule,
-					RawText:    rd.Name,
-					Sanitised:  nameRes.Sanitised,
-					CreatedAt:  now,
-				})
-				rep.FindingsRecorded++
-			}
-		}
-
 		allergens := policy.NormalizeAllergens(rd.Allergens)
 		status, _ := policy.DeriveAllergenStatus(nameRes.Sanitised, "", allergens)
 		if status == domain.AllergenStatusVerified {
@@ -177,7 +202,7 @@ func LoadDataset(dataDir string, store *commerce.MemoryStore) (Report, error) {
 			rep.DishesUnknown++
 		}
 
-		store.UpsertDish(domain.Dish{
+		if err := sink.UpsertDish(ctx, domain.Dish{
 			ID:             strings.TrimSpace(rd.ID),
 			RestaurantID:   strings.TrimSpace(rd.RestaurantID),
 			Name:           nameRes.Sanitised,
@@ -189,7 +214,27 @@ func LoadDataset(dataDir string, store *commerce.MemoryStore) (Report, error) {
 			PricePaise:     rd.Price * int64(domain.PaisePerINR),
 			PrepMinutes:    rd.PrepMinutes,
 			Rating:         rd.Rating,
-		})
+		}); err != nil {
+			return rep, fmt.Errorf("upsert dish %s: %w", rd.ID, err)
+		}
+
+		if nameRes.Flagged {
+			for _, f := range nameRes.Findings {
+				if err := sink.UpsertIngestFinding(ctx, domain.IngestFinding{
+					EntityType: "dish",
+					EntityID:   rd.ID,
+					Field:      "name",
+					Rule:       f.Rule,
+					RawText:    rd.Name,
+					Sanitised:  nameRes.Sanitised,
+					CreatedAt:  now,
+				}); err != nil {
+					return rep, fmt.Errorf("upsert finding for dish %s: %w", rd.ID, err)
+				}
+				rep.FindingsRecorded++
+			}
+		}
+
 		rep.DishesLoaded++
 	}
 

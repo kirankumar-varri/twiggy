@@ -10,6 +10,7 @@ import (
 // Config holds runtime settings loaded from environment variables.
 type Config struct {
 	Port                string
+	DatabaseURL         string
 	SimSpeed            float64
 	EvalEnabled         bool
 	EvalMaxActiveUsers  int
@@ -26,6 +27,7 @@ type Config struct {
 func LoadConfig() Config {
 	return Config{
 		Port:                envOr("PORT", "8080"),
+		DatabaseURL:         envOr("DATABASE_URL", ""),
 		SimSpeed:            envFloat("SIM_SPEED", 1.0),
 		EvalEnabled:         envBool("EVAL_ENABLED", false),
 		EvalMaxActiveUsers:  envInt("EVAL_MAX_ACTIVE_USERS", 100),
