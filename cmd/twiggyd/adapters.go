@@ -414,6 +414,9 @@ func (a runtimeApprovalAdapter) RecordApproval(ctx context.Context, userID, conf
 	if userID != a.principal.UserID {
 		return domain.NewError(domain.ErrForbidden, "approval principal mismatch")
 	}
+	if !a.principal.HasScope(auth.ScopeOrderPlace) {
+		return domain.NewError(domain.ErrForbidden, "token lacks order:place scope for approval")
+	}
 	_, err := a.engine.ApproveOrder(ctx, a.principal, confirmationID, approval.ChannelRuntime, highValueAck)
 	return err
 }
@@ -457,6 +460,7 @@ func newAgentStreamHandler(deps *serverDeps, provider agent.Provider, sessions a
 			mcp.WithAllowedHosts(allowedHosts),
 			mcp.WithAllowedOrigins(allowedOrigins),
 		)
+		defer func() { _ = inMemClient.Close() }()
 		rt, err := agent.NewRuntime(agent.RuntimeConfig{
 			Provider: provider,
 			MCP:      inMemoryAgentMCPAdapter{client: inMemClient},
