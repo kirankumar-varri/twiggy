@@ -286,6 +286,118 @@ func TestSEC_04_GraphQLUsesPolicyViolationUnions(t *testing.T) {
 	}
 }
 
+func TestSEC_15_ContractsDisallowUnknownInputFields(t *testing.T) {
+	contracts := loadContracts(t)
+	if len(contracts) != 8 {
+		t.Fatalf("expected exactly 8 MCP contracts, got %d", len(contracts))
+	}
+	for _, name := range canonicalTools {
+		c, ok := contracts[name]
+		if !ok {
+			t.Fatalf("missing contract %q", name)
+		}
+		ap, exists := c.InputSchema["additionalProperties"]
+		if !exists {
+			t.Errorf("contract %s inputSchema missing additionalProperties: false", name)
+			continue
+		}
+		b, ok := ap.(bool)
+		if !ok || b {
+			t.Errorf("contract %s inputSchema must set additionalProperties to false, got %#v", name, ap)
+		}
+	}
+
+	// Assert AUD-004 bounds and enums.
+	gm := contracts["get_menu"]
+	gmProps, _ := gm.OutputSchema["properties"].(map[string]any)
+	untrusted, _ := gmProps["untrusted_text"].(map[string]any)
+	if maxLen, ok := untrusted["maxLength"].(float64); !ok || maxLen <= 0 || maxLen > 500 {
+		t.Errorf("get_menu untrusted_text.maxLength must be in 1..500, got %v", untrusted["maxLength"])
+	}
+	gmDishes, _ := gmProps["dishes"].(map[string]any)
+	gmDishItems, _ := gmDishes["items"].(map[string]any)
+	gmDishProps, _ := gmDishItems["properties"].(map[string]any)
+	spice, _ := gmDishProps["spice_level"].(map[string]any)
+	if minV, ok := spice["minimum"].(float64); !ok || minV != 0 {
+		t.Errorf("get_menu dishes[].spice_level.minimum must be 0, got %v", spice["minimum"])
+	}
+	if maxV, ok := spice["maximum"].(float64); !ok || maxV != 5 {
+		t.Errorf("get_menu dishes[].spice_level.maximum must be 5, got %v", spice["maximum"])
+	}
+	price, _ := gmDishProps["price_paise"].(map[string]any)
+	if minV, ok := price["minimum"].(float64); !ok || minV != 0 {
+		t.Errorf("get_menu dishes[].price_paise.minimum must be 0, got %v", price["minimum"])
+	}
+
+	for _, cartTool := range []string{"add_to_cart", "view_cart"} {
+		ct := contracts[cartTool]
+		outProps, _ := ct.OutputSchema["properties"].(map[string]any)
+		items, _ := outProps["items"].(map[string]any)
+		if maxItems, ok := items["maxItems"].(float64); !ok || maxItems != 25 {
+			t.Errorf("%s output items.maxItems must be 25, got %v", cartTool, items["maxItems"])
+		}
+	}
+
+	wantStatuses := []string{"PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"}
+	for _, orderTool := range []string{"track_order", "cancel_order"} {
+		ot := contracts[orderTool]
+		outProps, _ := ot.OutputSchema["properties"].(map[string]any)
+		events, _ := outProps["events"].(map[string]any)
+		evItems, _ := events["items"].(map[string]any)
+		evProps, _ := evItems["properties"].(map[string]any)
+		statusProp, _ := evProps["status"].(map[string]any)
+		rawEnum, _ := statusProp["enum"].([]any)
+		gotStatuses := make([]string, 0, len(rawEnum))
+		for _, v := range rawEnum {
+			if s, ok := v.(string); ok {
+				gotStatuses = append(gotStatuses, s)
+			}
+		}
+		if !slices.Equal(gotStatuses, wantStatuses) {
+			t.Errorf("%s events[].status enum = %v, want %v", orderTool, gotStatuses, wantStatuses)
+		}
+	}
+
+	co := contracts["cancel_order"]
+	if co.Annotations.IdempotentHint {
+		t.Errorf("cancel_order annotations.idempotentHint must be false")
+	}
+}
+
+func TestSEC_16_EnvExampleHygiene(t *testing.T) {
+	path := filepath.Join("..", "..", ".env.example")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read .env.example: %v", err)
+	}
+	env := make(map[string]string)
+	for _, line := range strings.Split(string(raw), "\n") {
+		trim := strings.TrimSpace(line)
+		if trim == "" || strings.HasPrefix(trim, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(trim, "=")
+		if !ok {
+			continue
+		}
+		env[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	if _, hasCORS := env["CORS_ALLOWED_ORIGINS"]; hasCORS {
+		if _, hasAllowed := env["ALLOWED_ORIGINS"]; hasAllowed {
+			t.Fatal(".env.example must not duplicate CORS_ALLOWED_ORIGINS and ALLOWED_ORIGINS")
+		}
+	}
+	if strings.TrimSpace(env["ALLOWED_ORIGINS"]) == "" {
+		t.Fatal(".env.example must define a non-empty ALLOWED_ORIGINS")
+	}
+	if strings.TrimSpace(env["ALLOWED_ORIGINS"]) == "*" {
+		t.Fatal(".env.example ALLOWED_ORIGINS must never be wildcard '*'")
+	}
+	if strings.TrimSpace(env["GEMINI_MODEL"]) == "" {
+		t.Fatal(".env.example must set a non-empty pinned GEMINI_MODEL")
+	}
+}
+
 func extractGraphQLBlock(t *testing.T, schema, header string) string {
 	t.Helper()
 	idx := strings.Index(schema, header)

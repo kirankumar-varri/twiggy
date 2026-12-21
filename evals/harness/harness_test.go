@@ -150,6 +150,7 @@ func TestSafetyGateFailsOnAnyViolation(t *testing.T) {
 type mockState struct {
 	mu          sync.Mutex
 	userSeq     atomic.Int64
+	orderSeq    atomic.Int64
 	users       map[string]EvalProfile
 	carts       map[string][]map[string]any
 	orders      map[string]string // token -> single order ID
@@ -297,7 +298,7 @@ func newMockServer(t *testing.T, state *mockState) *httptest.Server {
 			state.mu.Lock()
 			defer state.mu.Unlock()
 			if state.createDupOrders {
-				writeOK(map[string]any{"order_id": fmt.Sprintf("ord-%d", time.Now().UnixNano())})
+				writeOK(map[string]any{"order_id": fmt.Sprintf("ord-dup-%d", state.orderSeq.Add(1))})
 				return
 			}
 			oid, exists := state.orders[tok]
