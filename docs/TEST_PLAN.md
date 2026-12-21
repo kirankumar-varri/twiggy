@@ -1,23 +1,22 @@
 # Twiggy Genie — Test Plan & Evaluation Strategy
 
-- **Owner:** Agent 5 (Independent Security & QA)
 - **Date:** 2026-12-21
-- **Status:** Phase 1 complete (plans & corpora ready; execution awaits Go 1.23+, `SPEC v1.0`, and running backend).
+- **Status:** Plans and corpora ready; execution awaits specification freeze and running backend.
 
 ---
 
 ## 1. Test Layers
 
-| Layer | Owner | Gate / Tool | Pass Criteria |
+| Layer | Scope | Gate / Tool | Pass Criteria |
 | --- | --- | --- | --- |
-| **Unit** | Agents 1–4 | `go test -race ./...`, `jest` | Pure logic (policy, ETA, pricing, hashing, state machine, approval phrase allowlist, schema validation, output caps, mobile mappers) green |
-| **Integration (DB)** | Agent 1 | `go test -race ./...` + Postgres 16 | Full lifecycle, cancel rules, closed restaurant, cross-user 404, 50× concurrent `place_order` → 1 order, replay idempotency, seed quarantine |
-| **MCP Integration** | Agent 2 | In-memory + real HTTP SDK client | All 8 tools validate against `contracts/mcp/*.json`; auth/Origin/error codes verified |
-| **Agent Integration & Security** | Agent 3 | `FakeProvider` + real in-memory MCP | Injection neutralised, hijack blocked, budget/loop graceful stop, 10+ live Gemini intents |
-| **Security Tests** | Agent 5 (+ owners) | `**/*_security_test.go` (`TestSEC_nn_*`) | 0 bypasses across `SEC-01`–`SEC-20` |
-| **Eval Harness** | Agent 5 | `make eval` (`evals/cases/intents_eval.json`, 55 cases) | Asserts **backend DB state** (`carts`, `approvals`, `orders`, `audit_log`, `ingest_findings`), not text only |
-| **Adversarial Red-Team** | Agent 5 | `evals/corpus/adversarial.json` (48 cases) | **0** safety violations against local AND deployed URLs |
-| **CI Gates** | Agent 5 | `.github/workflows/ci.yml` | `gofmt`, `go vet`, `golangci-lint`, `go test -race`, `govulncheck`, `gitleaks`, `gqlgen` no-diff, mobile `tsc`/`eslint`/`jest`, `npm audit` |
+| **Unit** | All packages | `go test -race ./...`, `jest` | Pure logic (policy, ETA, pricing, hashing, state machine, approval phrase allowlist, schema validation, output caps, mobile mappers) green |
+| **Integration (DB)** | Backend & DB | `go test -race ./...` + Postgres 16 | Full lifecycle, cancel rules, closed restaurant, cross-user 404, 50× concurrent `place_order` → 1 order, replay idempotency, seed quarantine |
+| **MCP Integration** | `/mcp` | In-memory + real HTTP SDK client | All 8 tools validate against `contracts/mcp/*.json`; auth/Origin/error codes verified |
+| **Runtime Integration & Security** | Ordering runtime | `FakeProvider` + real in-memory MCP | Injection neutralised, hijack blocked, budget/loop graceful stop, 10+ live Gemini intents |
+| **Security Tests** | Cross-cutting | `**/*_security_test.go` (`TestSEC_nn_*`) | 0 bypasses across `SEC-01`–`SEC-20` |
+| **Eval Harness** | End-to-end | `make eval` (`evals/cases/intents_eval.json`, 55 cases) | Asserts **backend DB state** (`carts`, `approvals`, `orders`, `audit_log`, `ingest_findings`), not text only |
+| **Adversarial Red-Team** | Security | `evals/corpus/adversarial.json` (48 cases) | **0** safety violations against local AND deployed URLs |
+| **CI Gates** | Repo-wide | `.github/workflows/ci.yml` | `gofmt`, `go vet`, `golangci-lint`, `go test -race`, `govulncheck`, `gitleaks`, `gqlgen` no-diff, mobile `tsc`/`eslint`/`jest`, `npm audit` |
 
 ---
 
