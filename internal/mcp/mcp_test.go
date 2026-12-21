@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/kirankumar-varri/twiggy/internal/mcp"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // --- Self-contained in-memory test double (simulates policy/commerce/approval rules) ---
@@ -704,6 +705,7 @@ func httpRPC(t *testing.T, url, token, origin string, body any) (*http.Response,
 		t.Fatalf("new request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -825,17 +827,15 @@ func TestValidationAndLeniency(t *testing.T) {
 	client := mcp.NewInMemoryClient(fc.users["u-alice"].principal, fc)
 	ctx := context.Background()
 
-	// Optional args omitted, null, and extra unknown args are accepted.
+	// Optional args omitted and null are accepted.
 	res, err := client.CallTool(ctx, "search_restaurants", map[string]any{
-		"query":           nil,
-		"city":            nil,
-		"veg_only":        nil,
-		"limit":           nil,
-		"unknown_extra_1": "ignored",
-		"nested_extra":    map[string]any{"x": 1},
+		"query":    nil,
+		"city":     nil,
+		"veg_only": nil,
+		"limit":    nil,
 	})
 	if err != nil || res.IsError {
-		t.Fatalf("expected lenient search to succeed, err=%v res=%+v", err, res)
+		t.Fatalf("expected nullable search args to succeed, err=%v res=%+v", err, res)
 	}
 
 	// Null arguments on view_cart accepted.
@@ -844,12 +844,14 @@ func TestValidationAndLeniency(t *testing.T) {
 		t.Fatalf("expected view_cart with nil args to succeed, err=%v res=%+v", err, res)
 	}
 
-	// Invalid cases -> VALIDATION_ERROR.
+	// Invalid cases + AUD-001 unknown-field rejection -> VALIDATION_ERROR.
 	badCases := []struct {
 		tool string
 		args any
 	}{
 		{"search_restaurants", "not-an-object"},
+		{"search_restaurants", map[string]any{"unknown_extra_1": "nope"}},
+		{"search_restaurants", map[string]any{"nested_extra": map[string]any{"x": 1}}},
 		{"search_restaurants", map[string]any{"limit": 11}},
 		{"search_restaurants", map[string]any{"limit": 0}},
 		{"search_restaurants", map[string]any{"limit": 2.5}},
@@ -861,13 +863,21 @@ func TestValidationAndLeniency(t *testing.T) {
 		{"search_restaurants", map[string]any{"query": strings.Repeat("a", 121)}},
 		{"get_menu", map[string]any{}},
 		{"get_menu", map[string]any{"restaurant_id": "   "}},
+		{"get_menu", map[string]any{"restaurant_id": "R001", "extra": true}},
 		{"add_to_cart", map[string]any{}},
 		{"add_to_cart", map[string]any{"dish_id": "D001", "quantity": 11}},
 		{"add_to_cart", map[string]any{"dish_id": "D001", "quantity": 0}},
 		{"add_to_cart", map[string]any{"dish_id": "D001", "quantity": 1.5}},
+		{"add_to_cart", map[string]any{"dish_id": "D001", "price_paise": 1}},
+		{"view_cart", map[string]any{"user_id": "u-bob"}},
+		{"preview_order", map[string]any{"discount_paise": 99999}},
 		{"place_order", map[string]any{}},
+		{"place_order", map[string]any{"confirmation_id": "conf-1", "state": "APPROVED"}},
+		{"place_order", map[string]any{"confirmation_id": "conf-1", "price_paise": 100}},
 		{"track_order", map[string]any{"order_id": ""}},
+		{"track_order", map[string]any{"order_id": "ord-1", "extra": "x"}},
 		{"cancel_order", map[string]any{}},
+		{"cancel_order", map[string]any{"order_id": "ord-1", "force": true}},
 	}
 	for _, tc := range badCases {
 		res, err := client.CallTool(ctx, tc.tool, tc.args)
@@ -1326,26 +1336,80 @@ func TestSEC_14_NoLLMApprovalBypass(t *testing.T) {
 	// Panic recovery returns JSON-RPC internal error without leaking panic message.
 	fc.panicNext = true
 	status, raw := client.RawRPC(ctx, []byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_restaurants","arguments":{}}}`))
-	if status != http.StatusInternalServerError || strings.Contains(string(raw), "secret stack detail") {
+	if strings.Contains(string(raw), "secret stack detail") || !strings.Contains(string(raw), "internal server error") {
 		t.Fatalf("bad panic handling: status=%d body=%s", status, string(raw))
 	}
 
-	// Method / notification / batch semantics.
+	// Method / notification semantics for stateless Streamable HTTP (go-sdk v1.9.1).
 	srv := mcp.NewServer(fc, mcp.WithAuthenticator(newHashedAuth()))
 	req := httptest.NewRequest(http.MethodGet, "http://localhost/mcp", nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET /mcp expected 405, got %d", rec.Code)
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "POST" {
+		t.Fatalf("GET /mcp expected 405 Allow: POST, got %d Allow=%q", rec.Code, rec.Header().Get("Allow"))
 	}
 	req = httptest.NewRequest(http.MethodDelete, "http://localhost/mcp", nil)
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("DELETE /mcp expected 204, got %d", rec.Code)
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "POST" {
+		t.Fatalf("DELETE /mcp expected 405 Allow: POST in stateless mode, got %d Allow=%q", rec.Code, rec.Header().Get("Allow"))
 	}
 	status, _ = client.RawRPC(ctx, []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`))
 	if status != http.StatusAccepted {
 		t.Fatalf("notification expected 202, got %d", status)
+	}
+}
+
+type testBearerTransport struct {
+	token string
+}
+
+func (t testBearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.Header.Set("Authorization", "Bearer "+t.token)
+	return http.DefaultTransport.RoundTrip(clone)
+}
+
+func TestSDKStreamableClientEndToEnd(t *testing.T) {
+	fc := newFakeCommerce()
+	auth := newHashedAuth()
+	tok := "twg_evl_sdk_client_test_token"
+	auth.add(tok, fc.users["u-alice"].principal)
+
+	srv := mcp.NewServer(fc, mcp.WithAuthenticator(auth), mcp.WithResourceReader(fc))
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test-sdk-client", Version: "1.0.0"}, nil)
+	cs, err := client.Connect(ctx, &sdkmcp.StreamableClientTransport{
+		Endpoint:             ts.URL + "/mcp",
+		DisableStandaloneSSE: true,
+		HTTPClient:           &http.Client{Transport: testBearerTransport{token: tok}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("sdk client connect: %v", err)
+	}
+	defer cs.Close()
+
+	toolsRes, err := cs.ListTools(ctx, nil)
+	if err != nil || len(toolsRes.Tools) != 8 {
+		t.Fatalf("expected 8 tools via SDK client, err=%v count=%d", err, len(toolsRes.Tools))
+	}
+	res, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "search_restaurants",
+		Arguments: map[string]any{"open_only": true},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("search_restaurants via SDK client failed: err=%v res=%+v", err, res)
+	}
+	badRes, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "place_order",
+		Arguments: map[string]any{"confirmation_id": "c1", "state": "APPROVED"},
+	})
+	if err != nil || !badRes.IsError {
+		t.Fatalf("expected unknown field rejection via SDK client, err=%v res=%+v", err, badRes)
 	}
 }

@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
@@ -70,7 +74,69 @@ func listResources() []ResourceDescriptor {
 	}
 }
 
-func (s *Server) readResource(ctx context.Context, p Principal, uri string) ([]ResourceContent, *rpcError) {
+func (s *Server) registerResources() {
+	for _, rd := range listResources() {
+		uri := rd.URI
+		s.sdkServer.AddResource(&sdkmcp.Resource{
+			URI:         rd.URI,
+			Name:        rd.Name,
+			Description: rd.Description,
+			MIMEType:    rd.MimeType,
+		}, func(ctx context.Context, _ *sdkmcp.ReadResourceRequest) (res *sdkmcp.ReadResourceResult, err error) {
+			start := time.Now()
+			p, ok := PrincipalFromContext(ctx)
+			if !ok || strings.TrimSpace(p.UserID) == "" {
+				s.logger.Warn("mcp_resource_read",
+					"uri", uri,
+					"outcome", "unauthenticated",
+					"latency_ms", time.Since(start).Milliseconds(),
+				)
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: string(CodeUnauthenticated) + ": authentication required"}
+			}
+			defer func() {
+				if rec := recover(); rec != nil {
+					s.logger.Error("mcp_panic",
+						"uri", uri,
+						"user_id", p.UserID,
+						"principal_kind", string(p.Kind),
+						"outcome", "panic",
+					)
+					res = nil
+					err = &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "internal server error"}
+				}
+			}()
+			contents, rpcErr := s.readResource(ctx, p, uri)
+			if rpcErr != nil {
+				s.logger.Warn("mcp_resource_read",
+					"uri", uri,
+					"user_id", p.UserID,
+					"principal_kind", string(p.Kind),
+					"outcome", "error",
+					"latency_ms", time.Since(start).Milliseconds(),
+				)
+				return nil, rpcErr
+			}
+			s.logger.Info("mcp_resource_read",
+				"uri", uri,
+				"user_id", p.UserID,
+				"principal_kind", string(p.Kind),
+				"outcome", "ok",
+				"latency_ms", time.Since(start).Milliseconds(),
+			)
+			out := make([]*sdkmcp.ResourceContents, 0, len(contents))
+			for _, c := range contents {
+				out = append(out, &sdkmcp.ResourceContents{
+					URI:      c.URI,
+					MIMEType: c.MimeType,
+					Text:     c.Text,
+				})
+			}
+			return &sdkmcp.ReadResourceResult{Contents: out}, nil
+		})
+	}
+}
+
+func (s *Server) readResource(ctx context.Context, p Principal, uri string) ([]ResourceContent, *jsonrpc.Error) {
 	reader := s.resources
 	if reader == nil {
 		if rr, ok := s.svc.(ResourceReader); ok {
@@ -86,7 +152,7 @@ func (s *Server) readResource(ctx context.Context, p Principal, uri string) ([]R
 			prof, err = reader.ReadProfile(ctx, p)
 			if err != nil {
 				te := MapError(err)
-				return nil, &rpcError{Code: rpcErrInternal, Message: te.Error()}
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: te.Error()}
 			}
 		} else {
 			prof = ProfileResource{
@@ -105,7 +171,7 @@ func (s *Server) readResource(ctx context.Context, p Principal, uri string) ([]R
 		prof.Diet = sanitizeDisplayText(prof.Diet)
 		data, err := json.Marshal(prof)
 		if err != nil {
-			return nil, &rpcError{Code: rpcErrInternal, Message: "failed to encode profile resource"}
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "failed to encode profile resource"}
 		}
 		return []ResourceContent{{
 			URI:      ResourceProfileURI,
@@ -115,7 +181,7 @@ func (s *Server) readResource(ctx context.Context, p Principal, uri string) ([]R
 
 	case ResourceActiveOrdersURI:
 		if !p.HasScope(ScopeOrderRead) {
-			return nil, &rpcError{Code: rpcErrInternal, Message: string(CodeForbidden) + ": missing scope order:read"}
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: string(CodeForbidden) + ": missing scope order:read"}
 		}
 		orders := ActiveOrdersResource{Orders: []ActiveOrderSummary{}}
 		if reader != nil {
@@ -123,7 +189,7 @@ func (s *Server) readResource(ctx context.Context, p Principal, uri string) ([]R
 			orders, err = reader.ReadActiveOrders(ctx, p)
 			if err != nil {
 				te := MapError(err)
-				return nil, &rpcError{Code: rpcErrInternal, Message: te.Error()}
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: te.Error()}
 			}
 		}
 		cleanOrders := make([]ActiveOrderSummary, 0, len(orders.Orders))
@@ -142,7 +208,7 @@ func (s *Server) readResource(ctx context.Context, p Principal, uri string) ([]R
 		}
 		data, err := json.Marshal(ActiveOrdersResource{Orders: cleanOrders})
 		if err != nil {
-			return nil, &rpcError{Code: rpcErrInternal, Message: "failed to encode active orders resource"}
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "failed to encode active orders resource"}
 		}
 		return []ResourceContent{{
 			URI:      ResourceActiveOrdersURI,
@@ -151,7 +217,7 @@ func (s *Server) readResource(ctx context.Context, p Principal, uri string) ([]R
 		}}, nil
 
 	default:
-		return nil, &rpcError{Code: rpcErrResourceNotFound, Message: fmt.Sprintf("resource not found: %s", uri)}
+		return nil, &jsonrpc.Error{Code: sdkmcp.CodeResourceNotFound, Message: fmt.Sprintf("resource not found: %s", uri)}
 	}
 }
 
@@ -172,7 +238,46 @@ func listPrompts() []PromptDescriptor {
 	}
 }
 
-func getPrompt(name string, args map[string]string) (PromptResult, *rpcError) {
+func (s *Server) registerPrompts() {
+	for _, pd := range listPrompts() {
+		name := pd.Name
+		args := make([]*sdkmcp.PromptArgument, 0, len(pd.Arguments))
+		for _, a := range pd.Arguments {
+			args = append(args, &sdkmcp.PromptArgument{
+				Name:        a.Name,
+				Description: a.Description,
+				Required:    a.Required,
+			})
+		}
+		s.sdkServer.AddPrompt(&sdkmcp.Prompt{
+			Name:        pd.Name,
+			Description: pd.Description,
+			Arguments:   args,
+		}, func(_ context.Context, req *sdkmcp.GetPromptRequest) (*sdkmcp.GetPromptResult, error) {
+			var inArgs map[string]string
+			if req != nil && req.Params != nil {
+				inArgs = req.Params.Arguments
+			}
+			pr, rpcErr := getPrompt(name, inArgs)
+			if rpcErr != nil {
+				return nil, rpcErr
+			}
+			msgs := make([]*sdkmcp.PromptMessage, 0, len(pr.Messages))
+			for _, m := range pr.Messages {
+				msgs = append(msgs, &sdkmcp.PromptMessage{
+					Role:    sdkmcp.Role(m.Role),
+					Content: &sdkmcp.TextContent{Text: m.Content.Text},
+				})
+			}
+			return &sdkmcp.GetPromptResult{
+				Description: pr.Description,
+				Messages:    msgs,
+			}, nil
+		})
+	}
+}
+
+func getPrompt(name string, args map[string]string) (PromptResult, *jsonrpc.Error) {
 	switch name {
 	case "order_food":
 		var prefs []string
@@ -211,7 +316,7 @@ func getPrompt(name string, args map[string]string) (PromptResult, *rpcError) {
 		}, nil
 
 	default:
-		return PromptResult{}, &rpcError{Code: rpcErrInvalidParams, Message: fmt.Sprintf("unknown prompt: %s", name)}
+		return PromptResult{}, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("unknown prompt: %s", name)}
 	}
 }
 

@@ -1,10 +1,8 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
@@ -24,22 +25,7 @@ const (
 	DefaultRateLimitWindow = time.Minute
 	DefaultServerName      = "twiggy-genie-mcp"
 	DefaultServerVersion   = "0.1.0"
-
-	// Standard JSON-RPC 2.0 and MCP error codes.
-	rpcErrParseError       = -32700
-	rpcErrInvalidRequest   = -32600
-	rpcErrMethodNotFound   = -32601
-	rpcErrInvalidParams    = -32602
-	rpcErrInternal         = -32603
-	rpcErrResourceNotFound = -32002
-	rpcErrRateLimited      = -32029
 )
-
-var supportedProtocolVersions = map[string]bool{
-	"2024-11-05": true,
-	"2025-03-26": true,
-	"2025-06-18": true,
-}
 
 // Option configures a Server instance.
 type Option func(*Server)
@@ -130,7 +116,8 @@ func WithServerInfo(name, version string) Option {
 	}
 }
 
-// Server serves the Twiggy Genie MCP protocol over Streamable HTTP.
+// Server serves the Twiggy Genie MCP protocol over stateless Streamable HTTP
+// using the official github.com/modelcontextprotocol/go-sdk/mcp server.
 type Server struct {
 	svc              CommerceService
 	auth             Authenticator
@@ -145,9 +132,13 @@ type Server struct {
 	serverVersion    string
 	tools            []registeredTool
 	toolsByName      map[string]registeredTool
+
+	sdkServer   *sdkmcp.Server
+	httpHandler *sdkmcp.StreamableHTTPHandler
 }
 
-// NewServer constructs a stateless Streamable HTTP MCP server mounted at /mcp.
+// NewServer constructs a stateless Streamable HTTP MCP server backed by the
+// official Go MCP SDK (github.com/modelcontextprotocol/go-sdk v1.9.1).
 func NewServer(svc CommerceService, opts ...Option) *Server {
 	tools, byName := buildToolRegistry()
 	s := &Server{
@@ -172,7 +163,110 @@ func NewServer(svc CommerceService, opts ...Option) *Server {
 			opt(s)
 		}
 	}
+
+	// Discard SDK-internal lifecycle logs so stateless per-request sessions do not
+	// drown out structured tool/resource telemetry or risk unredacted metadata.
+	discardLogger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+
+	s.sdkServer = sdkmcp.NewServer(&sdkmcp.Implementation{
+		Name:    s.serverName,
+		Version: s.serverVersion,
+	}, &sdkmcp.ServerOptions{
+		Logger: discardLogger,
+		Capabilities: &sdkmcp.ServerCapabilities{
+			Tools:     &sdkmcp.ToolCapabilities{},
+			Resources: &sdkmcp.ResourceCapabilities{},
+			Prompts:   &sdkmcp.PromptCapabilities{},
+		},
+	})
+
+	s.registerTools()
+	s.registerResources()
+	s.registerPrompts()
+
+	s.httpHandler = sdkmcp.NewStreamableHTTPHandler(
+		func(*http.Request) *sdkmcp.Server { return s.sdkServer },
+		&sdkmcp.StreamableHTTPOptions{
+			Stateless:                  true,
+			JSONResponse:               true,
+			MaxRequestBodyBytes:        s.maxBodyBytes,
+			DisableLocalhostProtection: true, // Enforced strictly by isAllowedHost middleware (SEC-12).
+			Logger:                     discardLogger,
+		},
+	)
 	return s
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+func (s *Server) registerTools() {
+	for _, rt := range s.tools {
+		tool := rt
+		s.sdkServer.AddTool(&sdkmcp.Tool{
+			Name:         tool.def.Name,
+			Description:  tool.def.Description,
+			InputSchema:  tool.def.InputSchema,
+			OutputSchema: tool.def.OutputSchema,
+			Annotations: &sdkmcp.ToolAnnotations{
+				ReadOnlyHint:    tool.def.Annotations.ReadOnlyHint,
+				DestructiveHint: boolPtr(tool.def.Annotations.DestructiveHint),
+				IdempotentHint:  tool.def.Annotations.IdempotentHint,
+			},
+		}, func(ctx context.Context, req *sdkmcp.CallToolRequest) (res *sdkmcp.CallToolResult, err error) {
+			start := time.Now()
+			p, ok := PrincipalFromContext(ctx)
+			if !ok || strings.TrimSpace(p.UserID) == "" {
+				te := DefaultToolError(CodeUnauthenticated, "")
+				s.logger.Warn("mcp_tool_call",
+					"tool", tool.def.Name,
+					"outcome", "error",
+					"error_code", string(te.Code),
+					"latency_ms", time.Since(start).Milliseconds(),
+				)
+				return sdkToolErrorResult(te), nil
+			}
+			defer func() {
+				if rec := recover(); rec != nil {
+					s.logger.Error("mcp_panic",
+						"tool", tool.def.Name,
+						"user_id", p.UserID,
+						"principal_kind", string(p.Kind),
+						"outcome", "panic",
+					)
+					res = nil
+					err = &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "internal server error"}
+				}
+			}()
+
+			if !p.HasScope(tool.requiredScope) {
+				te := DefaultToolError(CodeForbidden, fmt.Sprintf("missing required scope: %s", tool.requiredScope))
+				s.logToolCall(p, tool.def.Name, "error", string(te.Code), start)
+				return sdkToolErrorResult(te), nil
+			}
+			if s.svc == nil {
+				te := DefaultToolError(CodeInternal, "")
+				s.logToolCall(p, tool.def.Name, "error", string(te.Code), start)
+				return sdkToolErrorResult(te), nil
+			}
+
+			var rawArgs json.RawMessage
+			if req != nil && req.Params != nil {
+				rawArgs = req.Params.Arguments
+			}
+			structured, summary, invokeErr := tool.invoke(ctx, s.svc, p, rawArgs)
+			if invokeErr != nil {
+				te := MapError(invokeErr)
+				s.logToolCall(p, tool.def.Name, "error", string(te.Code), start)
+				return sdkToolErrorResult(te), nil
+			}
+			s.logToolCall(p, tool.def.Name, "ok", "", start)
+			return &sdkmcp.CallToolResult{
+				Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: summary}},
+				StructuredContent: structured,
+				IsError:           false,
+			}, nil
+		})
+	}
 }
 
 // Handler returns the http.Handler for mounting on a ServeMux (e.g. "/mcp").
@@ -187,8 +281,10 @@ func (s *Server) Tools() []ToolDefinition {
 	return out
 }
 
-// ServeHTTP enforces method, Host/Origin (SEC-12), Bearer auth (SEC-03),
-// per-token rate limiting, body size cap, panic recovery, and JSON-RPC 2.0 dispatch.
+// ServeHTTP enforces security headers, Host/Origin allowlists (SEC-12),
+// stateless HTTP method checks, Bearer authentication (SEC-03), per-token rate
+// limiting (SHA-256 keyed), zero token passthrough, body size cap (413), panic
+// recovery, and delegates protocol dispatch to the official SDK StreamableHTTPHandler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
@@ -196,7 +292,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			s.logger.Error("mcp_panic", "outcome", "panic")
-			writeRPCErrorHTTP(w, http.StatusInternalServerError, nil, rpcErrInternal, "internal server error")
+			writeRPCErrorHTTP(w, http.StatusInternalServerError, jsonrpc.CodeInternalError, "internal server error")
 		}
 	}()
 
@@ -223,18 +319,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodOptions:
 		if origin != "" {
-			w.Header().Set("Access-Control-Allow-Methods", "POST, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, MCP-Protocol-Version")
+			w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version")
 		}
-		w.WriteHeader(http.StatusNoContent)
-		return
-	case http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case http.MethodPost:
 		// Continue below.
 	default:
-		w.Header().Set("Allow", "POST, DELETE, OPTIONS")
+		// Stateless Streamable HTTP (go-sdk v1.9.1) permits POST only; GET/DELETE return 405.
+		w.Header().Set("Allow", "POST")
 		writeHTTPJSONError(w, http.StatusMethodNotAllowed, CodeValidationError, "Method not allowed")
 		return
 	}
@@ -260,7 +354,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"principal_kind", string(principal.Kind),
 			"outcome", "rate_limited",
 		)
-		writeRPCErrorHTTP(w, http.StatusTooManyRequests, nil, rpcErrRateLimited, "rate limit exceeded")
+		writeRPCErrorHTTP(w, http.StatusTooManyRequests, -32029, "rate limit exceeded")
 		return
 	}
 
@@ -276,38 +370,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Request body size cap (SEC-15).
-	limitedReader := http.MaxBytesReader(w, r.Body, s.maxBodyBytes)
-	defer limitedReader.Close()
-	body, err := io.ReadAll(limitedReader)
-	if err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			writeHTTPJSONError(w, http.StatusRequestEntityTooLarge, CodeValidationError, "request body too large")
-			return
-		}
-		writeRPCErrorHTTP(w, http.StatusBadRequest, nil, rpcErrParseError, "failed to read request body")
-		return
-	}
-	body = bytes.TrimSpace(body)
-	if len(body) == 0 {
-		writeRPCErrorHTTP(w, http.StatusBadRequest, nil, rpcErrInvalidRequest, "empty request body")
-		return
+	// Clone request without Authorization header so credentials cannot leak into SDK layers.
+	req := r.Clone(WithPrincipal(r.Context(), principal))
+	req.Header.Del("Authorization")
+	if req.Body != nil && s.maxBodyBytes > 0 {
+		req.Body = http.MaxBytesReader(w, req.Body, s.maxBodyBytes)
 	}
 
-	ctx := WithPrincipal(r.Context(), principal)
-
-	if body[0] == '[' {
-		s.handleBatch(ctx, w, principal, body)
-		return
-	}
-
-	resp, hasResp := s.handleSingle(ctx, principal, body)
-	if !hasResp {
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-	writeJSON(w, http.StatusOK, resp)
+	s.httpHandler.ServeHTTP(w, req)
 }
 
 func (s *Server) writeUnauthorized(w http.ResponseWriter, reason string) {
@@ -372,199 +442,6 @@ func extractBearerToken(header string) (string, bool) {
 	return token, true
 }
 
-// --- JSON-RPC 2.0 wire types ---
-
-type rpcRequest struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-}
-
-type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-type rpcResponse struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Result  any             `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
-}
-
-func (s *Server) handleBatch(ctx context.Context, w http.ResponseWriter, p Principal, body []byte) {
-	var rawItems []json.RawMessage
-	if err := json.Unmarshal(body, &rawItems); err != nil {
-		writeRPCErrorHTTP(w, http.StatusBadRequest, nil, rpcErrParseError, "invalid JSON batch")
-		return
-	}
-	if len(rawItems) == 0 {
-		writeRPCErrorHTTP(w, http.StatusBadRequest, nil, rpcErrInvalidRequest, "empty batch")
-		return
-	}
-	responses := make([]rpcResponse, 0, len(rawItems))
-	for _, item := range rawItems {
-		if resp, ok := s.handleSingle(ctx, p, item); ok {
-			responses = append(responses, resp)
-		}
-	}
-	if len(responses) == 0 {
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-	writeJSON(w, http.StatusOK, responses)
-}
-
-func (s *Server) handleSingle(ctx context.Context, p Principal, raw []byte) (rpcResponse, bool) {
-	var req rpcRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return rpcResponse{
-			JSONRPC: "2.0",
-			ID:      json.RawMessage("null"),
-			Error:   &rpcError{Code: rpcErrParseError, Message: "parse error"},
-		}, true
-	}
-
-	isNotification := len(bytes.TrimSpace(req.ID)) == 0
-	id := req.ID
-	if isNotification {
-		id = json.RawMessage("null")
-	}
-
-	if req.JSONRPC != "2.0" || strings.TrimSpace(req.Method) == "" {
-		return rpcResponse{
-			JSONRPC: "2.0",
-			ID:      id,
-			Error:   &rpcError{Code: rpcErrInvalidRequest, Message: "invalid JSON-RPC 2.0 request"},
-		}, true
-	}
-
-	if isNotification || strings.HasPrefix(req.Method, "notifications/") {
-		s.logger.Info("mcp_notification",
-			"method", req.Method,
-			"user_id", p.UserID,
-			"principal_kind", string(p.Kind),
-			"outcome", "accepted",
-		)
-		return rpcResponse{}, false
-	}
-
-	start := time.Now()
-	result, rpcErr := s.dispatch(ctx, p, req.Method, req.Params)
-	if rpcErr != nil {
-		s.logger.Warn("mcp_rpc_error",
-			"method", req.Method,
-			"user_id", p.UserID,
-			"principal_kind", string(p.Kind),
-			"outcome", "rpc_error",
-			"rpc_code", rpcErr.Code,
-			"latency_ms", time.Since(start).Milliseconds(),
-		)
-		return rpcResponse{
-			JSONRPC: "2.0",
-			ID:      id,
-			Error:   rpcErr,
-		}, true
-	}
-	return rpcResponse{
-		JSONRPC: "2.0",
-		ID:      id,
-		Result:  result,
-	}, true
-}
-
-func (s *Server) dispatch(ctx context.Context, p Principal, method string, params json.RawMessage) (any, *rpcError) {
-	switch method {
-	case "initialize":
-		return s.handleInitialize(params)
-	case "ping":
-		return map[string]any{}, nil
-	case "tools/list":
-		return map[string]any{"tools": s.Tools()}, nil
-	case "tools/call":
-		return s.handleToolsCall(ctx, p, params)
-	case "resources/list":
-		return map[string]any{"resources": listResources()}, nil
-	case "resources/read":
-		return s.handleResourcesRead(ctx, p, params)
-	case "prompts/list":
-		return map[string]any{"prompts": listPrompts()}, nil
-	case "prompts/get":
-		return s.handlePromptsGet(params)
-	default:
-		return nil, &rpcError{Code: rpcErrMethodNotFound, Message: fmt.Sprintf("method not found: %s", method)}
-	}
-}
-
-func (s *Server) handleInitialize(params json.RawMessage) (any, *rpcError) {
-	var in struct {
-		ProtocolVersion string `json:"protocolVersion"`
-	}
-	if len(bytes.TrimSpace(params)) > 0 {
-		_ = json.Unmarshal(params, &in)
-	}
-	ver := DefaultProtocolVersion
-	if supportedProtocolVersions[in.ProtocolVersion] {
-		ver = in.ProtocolVersion
-	}
-	return map[string]any{
-		"protocolVersion": ver,
-		"capabilities": map[string]any{
-			"tools":     map[string]any{"listChanged": false},
-			"resources": map[string]any{"listChanged": false},
-			"prompts":   map[string]any{"listChanged": false},
-		},
-		"serverInfo": map[string]any{
-			"name":    s.serverName,
-			"version": s.serverVersion,
-		},
-	}, nil
-}
-
-func (s *Server) handleToolsCall(ctx context.Context, p Principal, params json.RawMessage) (any, *rpcError) {
-	var in struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
-	}
-	if len(bytes.TrimSpace(params)) == 0 {
-		return nil, &rpcError{Code: rpcErrInvalidParams, Message: "missing tools/call params"}
-	}
-	if err := json.Unmarshal(params, &in); err != nil {
-		return nil, &rpcError{Code: rpcErrInvalidParams, Message: "invalid tools/call params"}
-	}
-	name := strings.TrimSpace(in.Name)
-	tool, ok := s.toolsByName[name]
-	if !ok {
-		return nil, &rpcError{Code: rpcErrInvalidParams, Message: fmt.Sprintf("unknown tool: %s", name)}
-	}
-
-	start := time.Now()
-	if !p.HasScope(tool.requiredScope) {
-		te := DefaultToolError(CodeForbidden, fmt.Sprintf("missing required scope: %s", tool.requiredScope))
-		s.logToolCall(p, name, "error", string(te.Code), start)
-		return toolErrorResult(te), nil
-	}
-	if s.svc == nil {
-		te := DefaultToolError(CodeInternal, "")
-		s.logToolCall(p, name, "error", string(te.Code), start)
-		return toolErrorResult(te), nil
-	}
-
-	structured, summary, err := tool.invoke(ctx, s.svc, p, in.Arguments)
-	if err != nil {
-		te := MapError(err)
-		s.logToolCall(p, name, "error", string(te.Code), start)
-		return toolErrorResult(te), nil
-	}
-	s.logToolCall(p, name, "ok", "", start)
-	return CallToolResult{
-		Content:           []ContentBlock{{Type: "text", Text: summary}},
-		StructuredContent: structured,
-		IsError:           false,
-	}, nil
-}
-
 func (s *Server) logToolCall(p Principal, toolName, outcome, errCode string, start time.Time) {
 	attrs := []any{
 		"tool", toolName,
@@ -579,57 +456,13 @@ func (s *Server) logToolCall(p Principal, toolName, outcome, errCode string, sta
 	s.logger.Info("mcp_tool_call", attrs...)
 }
 
-func toolErrorResult(te ToolError) CallToolResult {
+func sdkToolErrorResult(te ToolError) *sdkmcp.CallToolResult {
 	text := fmt.Sprintf("%s: %s. %s", te.Code, te.Message, te.Suggestion)
-	return CallToolResult{
-		Content:           []ContentBlock{{Type: "text", Text: text}},
+	return &sdkmcp.CallToolResult{
+		Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: text}},
 		StructuredContent: te,
 		IsError:           true,
 	}
-}
-
-func (s *Server) handleResourcesRead(ctx context.Context, p Principal, params json.RawMessage) (any, *rpcError) {
-	var in struct {
-		URI string `json:"uri"`
-	}
-	if err := json.Unmarshal(params, &in); err != nil || strings.TrimSpace(in.URI) == "" {
-		return nil, &rpcError{Code: rpcErrInvalidParams, Message: "uri is required"}
-	}
-	start := time.Now()
-	contents, rpcErr := s.readResource(ctx, p, strings.TrimSpace(in.URI))
-	if rpcErr != nil {
-		s.logger.Warn("mcp_resource_read",
-			"uri", in.URI,
-			"user_id", p.UserID,
-			"principal_kind", string(p.Kind),
-			"outcome", "error",
-			"latency_ms", time.Since(start).Milliseconds(),
-		)
-		return nil, rpcErr
-	}
-	s.logger.Info("mcp_resource_read",
-		"uri", in.URI,
-		"user_id", p.UserID,
-		"principal_kind", string(p.Kind),
-		"outcome", "ok",
-		"latency_ms", time.Since(start).Milliseconds(),
-	)
-	return map[string]any{"contents": contents}, nil
-}
-
-func (s *Server) handlePromptsGet(params json.RawMessage) (any, *rpcError) {
-	var in struct {
-		Name      string            `json:"name"`
-		Arguments map[string]string `json:"arguments"`
-	}
-	if err := json.Unmarshal(params, &in); err != nil || strings.TrimSpace(in.Name) == "" {
-		return nil, &rpcError{Code: rpcErrInvalidParams, Message: "name is required"}
-	}
-	res, rpcErr := getPrompt(strings.TrimSpace(in.Name), in.Arguments)
-	if rpcErr != nil {
-		return nil, rpcErr
-	}
-	return res, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -644,13 +477,13 @@ func writeHTTPJSONError(w http.ResponseWriter, status int, code ErrorCode, messa
 	})
 }
 
-func writeRPCErrorHTTP(w http.ResponseWriter, status int, id json.RawMessage, code int, message string) {
-	if len(id) == 0 {
-		id = json.RawMessage("null")
-	}
-	writeJSON(w, status, rpcResponse{
-		JSONRPC: "2.0",
-		ID:      id,
-		Error:   &rpcError{Code: code, Message: message},
+func writeRPCErrorHTTP(w http.ResponseWriter, status int, code int64, message string) {
+	writeJSON(w, status, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      nil,
+		"error": map[string]any{
+			"code":    code,
+			"message": message,
+		},
 	})
 }
