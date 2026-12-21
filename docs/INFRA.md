@@ -43,7 +43,7 @@
 | Property | Official Policy / Status | Source |
 | --- | --- | --- |
 | Rate limit structure | Enforced **per project** (not per API key) across **RPM**, **TPM**, and **RPD**; varies by model. Exceeding returns `429 RESOURCE_EXHAUSTED` | Google AI for Developers (`ai.google.dev`) Rate Limits docs |
-| Exact free-tier RPM/TPM/RPD numbers per model | **unverified** — numbers change frequently per model and are authoritative only inside Google AI Studio / live rate-limits page | Check AI Studio before running M6 evals |
+| Exact free-tier RPM/TPM/RPD numbers per model | **unverified** — numbers change frequently per model and are authoritative only inside Google AI Studio / live rate-limits page | Check AI Studio before running evals |
 | Paid tier upgrade | Link Google Cloud billing account → billed per 1M input/output tokens (Tier 1+) | Gemini API Pricing docs |
 | **Data Terms — Free Tier ("Unpaid Services")** | Prompts, responses, and related data **may be used by Google to improve its products and services** (including model training & human review). **Do NOT send real PII, secrets, or tokens.** | Gemini API Additional Terms of Service |
 | **Data Terms — Paid Tier ("Paid Services")** | Linking an active billing account moves the project to Paid Services terms where Google states content is **not** used to improve products | Gemini API Additional Terms of Service |
