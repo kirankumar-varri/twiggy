@@ -2,8 +2,8 @@
 
 - **Endpoint:** `internal/mcp/**`
 - **Date:** 2026-12-21
-- **Status:** Draft — exact `/api/eval/token` request/response fields and production base URL pending final specification and backend implementation.
-- **Transport:** Streamable HTTP at `<BASE_URL>/mcp` (e.g., `http://localhost:8080/mcp` locally or `https://<host>/mcp` deployed).
+- **Status:** Implemented (stdlib Streamable HTTP JSON-RPC 2.0 transport; zero external module dependencies)
+- **Transport:** Streamable HTTP at `<BASE_URL>/mcp` (e.g., `http://localhost:8080/mcp` locally or `https://<host>/mcp` deployed). Swappable directly onto `github.com/modelcontextprotocol/go-sdk/mcp` once external Go dependencies are pinned.
 
 > **Security:** Never hardcode real bearer tokens in committed config files (`.cursor/mcp.json`, `claude_desktop_config.json`, scripts, or git history). Always pass tokens via environment variables and never log `Authorization` headers.
 
@@ -11,16 +11,34 @@
 
 ## 1. Getting a Test Token (`POST /api/eval/token`)
 
-> **Pending final spec:** Confirm exact JSON request body fields, response token key, and whether an API key or header is required (`EVAL_ENABLED=true` required).
+Requires `EVAL_ENABLED=true` on the backend. Protected by stricter IP rate limiting and an active-eval-user cap (`EVAL_MAX_ACTIVE_USERS`) per ADR 0003 D4.
 
 ```bash
 export TWIGGY_BASE_URL="http://localhost:8080"
 
-# Replace <PAYLOAD> with the SPEC-defined JSON body once SPEC v1.0 is tagged.
 curl -fsS -X POST "${TWIGGY_BASE_URL}/api/eval/token" \
   -H "Content-Type: application/json" \
-  -d '<PAYLOAD>'
+  -d '{
+    "diet": "veg",
+    "allergens": ["peanut"],
+    "city": "Bengaluru",
+    "budget_inr": 600,
+    "approval_mode": "explicit_app"
+  }'
 ```
+
+Response shape (ADR 0003 D4):
+
+```json
+{
+  "token": "twg_evl_...",
+  "user_id": "eval-...",
+  "expires_at": "2026-12-21T16:00:00Z"
+}
+```
+
+- `approval_mode` is optional and accepts `"explicit_app"` (default) or `"preview_id_only"`.
+- Issued tokens carry the scoped eval principal (`kind: "eval"`) with scopes `catalog:read`, `cart:write`, `order:preview`, `order:place`, `order:read`, and `order:cancel`. Only SHA-256 hashes of opaque tokens are stored server-side.
 
 Once you receive the bearer token, export it in your shell (never paste it into committed files):
 
@@ -28,7 +46,7 @@ Once you receive the bearer token, export it in your shell (never paste it into 
 export TWIGGY_MCP_TOKEN="<paste-token-here>"
 ```
 
-Unauthenticated requests to `/mcp` must return `401 Unauthorized` with a `WWW-Authenticate` header.
+Unauthenticated requests to `/mcp` return `401 Unauthorized` with `WWW-Authenticate: Bearer realm="twiggy-mcp"`. Disallowed browser `Origin` or `Host` headers return `403 Forbidden` (`SEC-12`).
 
 ---
 
@@ -122,4 +140,43 @@ Ensure `TWIGGY_MCP_TOKEN` is exported in the environment from which Cursor is la
 
 ## 5. In-Process Client (For Genie Runtime)
 
-> **Pending backend & MCP implementation:** Once `internal/mcp` is implemented, the ordering runtime connects via `mcp.NewInMemoryClient(principal)` using the official Go MCP SDK's `mcp.NewInMemoryTransports()`, executing the identical tool handlers and `Principal` context injection as `/mcp` over HTTP. Signature and usage example will be updated here once implemented.
+The internal ordering runtime connects directly in-process without opening a network socket while traversing the **identical** HTTP middleware, bearer auth, per-token rate limiter, body cap, JSON-RPC 2.0 dispatch, schema validation, and `untrusted_text` hygiene path as `/mcp`:
+
+```go
+func NewInMemoryClient(principal Principal, svc CommerceService, opts ...Option) *InMemoryClient
+```
+
+Usage example:
+
+```go
+client := mcp.NewInMemoryClient(
+    principal,
+    commerceService,
+    mcp.WithResourceReader(resourceReader),
+    mcp.WithLogger(logger),
+)
+
+tools, err := client.ListTools(ctx)
+res, err := client.CallTool(ctx, "search_restaurants", map[string]any{
+    "city":  "Bengaluru",
+    "limit": 5,
+})
+```
+
+### Transport Implementation Note
+
+`internal/mcp` currently implements Streamable HTTP JSON-RPC 2.0 directly with the Go standard library (`net/http`, `encoding/json`) so it builds and tests with zero external `go.mod` dependencies. Its `Authenticator`, `CommerceService`, `ResourceReader`, and `NewInMemoryClient` boundaries remain narrow so the transport can be swapped onto `github.com/modelcontextprotocol/go-sdk/mcp` when external dependencies are pinned.
+
+## 6. Scripted Demo Client (`cmd/mcpclient-demo`)
+
+Run against a self-contained local demo server (no database required):
+
+```bash
+go run ./cmd/mcpclient-demo
+```
+
+Or run against a live `/mcp` server:
+
+```bash
+TWIGGY_MCP_TOKEN="<token>" go run ./cmd/mcpclient-demo -url "http://localhost:8080/mcp"
+```
