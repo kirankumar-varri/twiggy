@@ -17,9 +17,15 @@ const FORBIDDEN_KEY_PATTERN =
 const FORBIDDEN_VALUE_PATTERN =
   /(twg_ses_|twg_pat_|twg_evl_|Bearer\s+[A-Za-z0-9._-]+|eyJ[A-Za-z0-9_-]{10,}\.)/i;
 
+export interface CacheEntry<T> {
+  value: T;
+  updatedAtMs: number;
+}
+
 export interface SqliteCacheDriver {
   init(): Promise<void>;
   get(namespace: string, cacheKey: string): Promise<string | null>;
+  getEntry?(namespace: string, cacheKey: string): Promise<CacheEntry<string> | null>;
   set(namespace: string, cacheKey: string, jsonPayload: string, updatedAtMs: number): Promise<void>;
   remove(namespace: string, cacheKey: string): Promise<void>;
   clearAll(): Promise<void>;
@@ -44,17 +50,20 @@ export function assertSafeCachePayload(jsonPayload: string): void {
 }
 
 export function createInMemorySqliteDriver(): SqliteCacheDriver {
-  const rows = new Map<string, string>();
+  const rows = new Map<string, CacheEntry<string>>();
   const keyOf = (ns: string, k: string) => `${ns}:${k}`;
   return {
     async init() {
       // No-op for in-memory driver.
     },
     async get(namespace, cacheKey) {
+      return rows.get(keyOf(namespace, cacheKey))?.value ?? null;
+    },
+    async getEntry(namespace, cacheKey) {
       return rows.get(keyOf(namespace, cacheKey)) ?? null;
     },
-    async set(namespace, cacheKey, jsonPayload) {
-      rows.set(keyOf(namespace, cacheKey), jsonPayload);
+    async set(namespace, cacheKey, jsonPayload, updatedAtMs) {
+      rows.set(keyOf(namespace, cacheKey), { value: jsonPayload, updatedAtMs });
     },
     async remove(namespace, cacheKey) {
       rows.delete(keyOf(namespace, cacheKey));
@@ -105,6 +114,15 @@ function getExpoSqliteDriver(): SqliteCacheDriver {
         [namespace, cacheKey],
       );
       return row?.payload ?? null;
+    },
+    async getEntry(namespace, cacheKey) {
+      const db = await getDb();
+      const row = await db.getFirstAsync<{ payload: string; updated_at_ms: number }>(
+        'SELECT payload, updated_at_ms FROM public_cache WHERE namespace = ? AND cache_key = ?',
+        [namespace, cacheKey],
+      );
+      if (!row) return null;
+      return { value: row.payload, updatedAtMs: row.updated_at_ms };
     },
     async set(namespace, cacheKey, jsonPayload, updatedAtMs) {
       const db = await getDb();
@@ -158,12 +176,29 @@ export class LocalCatalogCache {
     return JSON.parse(raw) as T;
   }
 
+  async getRawWithMeta<T>(namespace: AllowedCacheNamespace, cacheKey: string): Promise<CacheEntry<T> | null> {
+    assertSafeCacheKey(namespace, cacheKey);
+    await this.ensureInit();
+    if (this.driver.getEntry) {
+      const entry = await this.driver.getEntry(namespace, cacheKey);
+      if (!entry) return null;
+      return { value: JSON.parse(entry.value) as T, updatedAtMs: entry.updatedAtMs };
+    }
+    const raw = await this.driver.get(namespace, cacheKey);
+    if (!raw) return null;
+    return { value: JSON.parse(raw) as T, updatedAtMs: 0 };
+  }
+
   async saveRestaurants(scopeKey: string, restaurants: Restaurant[]): Promise<void> {
     await this.putRaw('restaurants', scopeKey, restaurants);
   }
 
   async getRestaurants(scopeKey: string): Promise<Restaurant[] | null> {
     return this.getRaw<Restaurant[]>('restaurants', scopeKey);
+  }
+
+  async getRestaurantsWithMeta(scopeKey: string): Promise<CacheEntry<Restaurant[]> | null> {
+    return this.getRawWithMeta<Restaurant[]>('restaurants', scopeKey);
   }
 
   async saveMenu(restaurantId: string, menu: Menu): Promise<void> {
@@ -174,12 +209,20 @@ export class LocalCatalogCache {
     return this.getRaw<Menu>('menus', `menu:${restaurantId}`);
   }
 
+  async getMenuWithMeta(restaurantId: string): Promise<CacheEntry<Menu> | null> {
+    return this.getRawWithMeta<Menu>('menus', `menu:${restaurantId}`);
+  }
+
   async saveLastOrders(orders: Order[]): Promise<void> {
     await this.putRaw('last_orders', 'recent', orders);
   }
 
   async getLastOrders(): Promise<Order[] | null> {
     return this.getRaw<Order[]>('last_orders', 'recent');
+  }
+
+  async getLastOrdersWithMeta(): Promise<CacheEntry<Order[]> | null> {
+    return this.getRawWithMeta<Order[]>('last_orders', 'recent');
   }
 
   async clear(): Promise<void> {

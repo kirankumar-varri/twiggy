@@ -12,13 +12,18 @@ import {
 import { Link, useRouter } from 'expo-router';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
-import { getErrorPresentation, type ErrorPresentation } from '../../src/errors/errorMap.ts';
+import {
+  getApiNotConfiguredPresentation,
+  getErrorPresentation,
+  getOfflineErrorPresentation,
+  type ErrorPresentation,
+} from '../../src/errors/errorMap.ts';
 import type { AuthPayload } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
 import { COLORS } from '../../src/theme/colors.ts';
 
 export default function LoginScreen() {
-  const { client, setSession, isMockMode } = useApp();
+  const { client, setSession, isMockMode, isApiConfigured } = useApp();
   const router = useRouter();
   const [email, setEmail] = useState('demo@twiggy.local');
   const [password, setPassword] = useState('');
@@ -46,7 +51,13 @@ export default function LoginScreen() {
       router.replace('/(tabs)');
     } catch (err) {
       if (err instanceof GraphQLClientError) {
-        setError(getErrorPresentation(err.code, err.message));
+        if (err.kind === 'unconfigured') {
+          setError(getApiNotConfiguredPresentation());
+        } else if (err.kind === 'offline') {
+          setError(getOfflineErrorPresentation('write', err.message));
+        } else {
+          setError(getErrorPresentation(err.code, err.message));
+        }
       } else {
         setError(getErrorPresentation('INTERNAL'));
       }
@@ -65,8 +76,10 @@ export default function LoginScreen() {
         <Text style={styles.subtitle}>Browse normally or order with your assistant</Text>
         {isMockMode ? (
           <View style={styles.mockPill}>
-            <Text style={styles.mockText}>Local mock mode active (no EXPO_PUBLIC_API_URL set)</Text>
+            <Text style={styles.mockText}>Local mock mode active (EXPO_PUBLIC_USE_MOCK=true)</Text>
           </View>
+        ) : !isApiConfigured ? (
+          <ErrorBanner error={getApiNotConfiguredPresentation()} />
         ) : null}
 
         {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}

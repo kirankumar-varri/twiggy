@@ -11,7 +11,12 @@ import {
 import { useApp } from '../src/context/AppContext.tsx';
 import { ErrorBanner } from '../src/components/ErrorBanner.tsx';
 import { formatDietLabel } from '../src/domain/format.ts';
-import { getErrorPresentation, type ErrorPresentation } from '../src/errors/errorMap.ts';
+import {
+  getApiNotConfiguredPresentation,
+  getErrorPresentation,
+  getOfflineErrorPresentation,
+  type ErrorPresentation,
+} from '../src/errors/errorMap.ts';
 import type { Address, Diet, User } from '../src/graphql/types.ts';
 import { GraphQLClientError } from '../src/api/graphqlClient.ts';
 import { COLORS } from '../src/theme/colors.ts';
@@ -92,7 +97,13 @@ export default function ProfileScreen() {
       setTimeout(() => setSavedToast(null), 2000);
     } catch (err) {
       if (err instanceof GraphQLClientError) {
-        setError(getErrorPresentation(err.code, err.message));
+        if (err.kind === 'unconfigured') {
+          setError(getApiNotConfiguredPresentation());
+        } else if (err.kind === 'offline') {
+          setError(getOfflineErrorPresentation('write', 'You are offline. Saving profile preferences requires a live connection.'));
+        } else {
+          setError(getErrorPresentation(err.code, err.message));
+        }
       } else {
         setError(getErrorPresentation('INTERNAL'));
       }
@@ -121,7 +132,13 @@ export default function ProfileScreen() {
       await loadAddresses();
     } catch (err) {
       if (err instanceof GraphQLClientError) {
-        setError(getErrorPresentation(err.code, err.message));
+        if (err.kind === 'unconfigured') {
+          setError(getApiNotConfiguredPresentation());
+        } else if (err.kind === 'offline') {
+          setError(getOfflineErrorPresentation('write', 'You are offline. Adding an address requires a live connection.'));
+        } else {
+          setError(getErrorPresentation(err.code, err.message));
+        }
       }
     }
   };
@@ -132,7 +149,13 @@ export default function ProfileScreen() {
       await loadAddresses();
     } catch (err) {
       if (err instanceof GraphQLClientError) {
-        setError(getErrorPresentation(err.code, err.message));
+        if (err.kind === 'unconfigured') {
+          setError(getApiNotConfiguredPresentation());
+        } else if (err.kind === 'offline') {
+          setError(getOfflineErrorPresentation('write', 'You are offline. Deleting an address requires a live connection.'));
+        } else {
+          setError(getErrorPresentation(err.code, err.message));
+        }
       }
     }
   };

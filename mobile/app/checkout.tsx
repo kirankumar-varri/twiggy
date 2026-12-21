@@ -20,7 +20,12 @@ import {
   type ApprovalState,
 } from '../src/domain/approvalLogic.ts';
 import { formatEtaBasis, formatPaise } from '../src/domain/format.ts';
-import { getErrorPresentation, type ErrorPresentation } from '../src/errors/errorMap.ts';
+import {
+  getApiNotConfiguredPresentation,
+  getErrorPresentation,
+  getOfflineErrorPresentation,
+  type ErrorPresentation,
+} from '../src/errors/errorMap.ts';
 import type {
   Address,
   ApproveOrderResult,
@@ -68,7 +73,13 @@ export default function CheckoutScreen() {
         setApprovalState(loadPreview(result, Date.now()));
       } catch (err) {
         if (err instanceof GraphQLClientError) {
-          setError(getErrorPresentation(err.code, err.message));
+          if (err.kind === 'unconfigured') {
+            setError(getApiNotConfiguredPresentation());
+          } else if (err.kind === 'offline') {
+            setError(getOfflineErrorPresentation('write', 'You are offline. Checkout preview requires a live connection.'));
+          } else {
+            setError(getErrorPresentation(err.code, err.message));
+          }
         } else {
           setError(getErrorPresentation('INTERNAL'));
         }
@@ -124,7 +135,13 @@ export default function CheckoutScreen() {
       }
     } catch (err) {
       if (err instanceof GraphQLClientError) {
-        setApprovalState(failApprovalSubmit(attempt.state, err.code, err.message));
+        const message =
+          err.kind === 'unconfigured'
+            ? getApiNotConfiguredPresentation().message
+            : err.kind === 'offline'
+              ? 'You are offline. Placing an order requires a live connection.'
+              : err.message;
+        setApprovalState(failApprovalSubmit(attempt.state, err.code, message));
       } else {
         setApprovalState(failApprovalSubmit(attempt.state, 'INTERNAL', 'Could not place order. Please try again.'));
       }

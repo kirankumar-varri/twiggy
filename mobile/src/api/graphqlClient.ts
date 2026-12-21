@@ -8,15 +8,19 @@ import type { AuthPayload, ErrorCode } from '../graphql/types.ts';
 import { SecureTokenStore } from '../storage/secureTokens.ts';
 import { MockGraphQLServer } from './mockServer.ts';
 
+export type GraphQLClientErrorKind = 'unconfigured' | 'offline' | 'http' | 'graphql';
+
 export class GraphQLClientError extends Error {
   readonly code: ErrorCode;
   readonly status: number;
+  readonly kind: GraphQLClientErrorKind;
 
-  constructor(code: ErrorCode, message: string, status = 200) {
+  constructor(code: ErrorCode, message: string, status = 200, kind?: GraphQLClientErrorKind) {
     super(message);
     this.name = 'GraphQLClientError';
     this.code = code;
     this.status = status;
+    this.kind = kind ?? (status === 0 ? 'offline' : 'http');
   }
 }
 
@@ -48,24 +52,45 @@ export interface GraphQLClientOptions {
   refreshWindowMs?: number;
 }
 
-function readEnv(key: string): string {
-  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
-  return proc?.env?.[key]?.trim() ?? '';
+function readStaticEnv(name: 'EXPO_PUBLIC_API_URL' | 'EXPO_PUBLIC_MCP_URL' | 'EXPO_PUBLIC_USE_MOCK'): string {
+  if (typeof process === 'undefined' || !process.env) return '';
+  if (name === 'EXPO_PUBLIC_API_URL') return (process.env.EXPO_PUBLIC_API_URL ?? '').trim();
+  if (name === 'EXPO_PUBLIC_MCP_URL') return (process.env.EXPO_PUBLIC_MCP_URL ?? '').trim();
+  return (process.env.EXPO_PUBLIC_USE_MOCK ?? '').trim();
+}
+
+export function isDevRuntime(): boolean {
+  return (globalThis as { __DEV__?: boolean }).__DEV__ !== false;
+}
+
+export function getConfiguredApiBaseUrl(): string {
+  return readStaticEnv('EXPO_PUBLIC_API_URL');
+}
+
+export function isApiConfigured(): boolean {
+  return getConfiguredApiBaseUrl().length > 0;
 }
 
 export function getApiBaseUrl(): string {
-  return readEnv('EXPO_PUBLIC_API_URL') || 'http://localhost:8080';
+  return getConfiguredApiBaseUrl();
 }
 
 export function getMcpUrl(): string {
-  const explicit = readEnv('EXPO_PUBLIC_MCP_URL');
+  const explicit = readStaticEnv('EXPO_PUBLIC_MCP_URL');
   if (explicit) return explicit;
-  return `${getApiBaseUrl().replace(/\/+$/, '')}/mcp`;
+  const base = getApiBaseUrl();
+  if (!base) return '';
+  return `${base.replace(/\/+$/, '')}/mcp`;
 }
 
+/**
+ * Mock mode is strictly opt-in for local development and automated tests.
+ * Production builds (__DEV__ === false) never enable mock mode via env vars,
+ * and missing EXPO_PUBLIC_API_URL never silently falls back to mock data.
+ */
 export function isMockModeEnabled(): boolean {
-  const raw = readEnv('EXPO_PUBLIC_USE_MOCK').toLowerCase();
-  return raw === '1' || raw === 'true' || !readEnv('EXPO_PUBLIC_API_URL');
+  if (!isDevRuntime()) return false;
+  return readStaticEnv('EXPO_PUBLIC_USE_MOCK').toLowerCase() === 'true';
 }
 
 export class GraphQLClient {
@@ -73,20 +98,31 @@ export class GraphQLClient {
   private readonly tokenStore: SecureTokenStore;
   private readonly fetchImpl: FetchLike;
   private readonly useMock: boolean;
-  private readonly mockServer: MockGraphQLServer;
+  private mockServer: MockGraphQLServer | null;
   private readonly onUnauthorized?: () => void;
   private readonly refreshWindowMs: number;
   private refreshInFlight: Promise<boolean> | null = null;
 
   constructor(options: GraphQLClientOptions) {
-    const base = (options.apiUrl ?? getApiBaseUrl()).replace(/\/+$/, '');
-    this.endpoint = base.endsWith('/graphql') ? base : `${base}/graphql`;
+    const base = (options.apiUrl ?? getApiBaseUrl()).trim().replace(/\/+$/, '');
+    this.endpoint = base ? (base.endsWith('/graphql') ? base : `${base}/graphql`) : '';
     this.tokenStore = options.tokenStore;
     this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init) as Promise<GraphQLFetchResponse>);
     this.useMock = options.useMock ?? isMockModeEnabled();
-    this.mockServer = options.mockServer ?? new MockGraphQLServer();
+    this.mockServer = this.useMock ? (options.mockServer ?? new MockGraphQLServer()) : (options.mockServer ?? null);
     this.onUnauthorized = options.onUnauthorized;
     this.refreshWindowMs = options.refreshWindowMs ?? 60_000;
+  }
+
+  private getMockServer(): MockGraphQLServer {
+    if (!this.mockServer) {
+      this.mockServer = new MockGraphQLServer();
+    }
+    return this.mockServer;
+  }
+
+  isConfigured(): boolean {
+    return this.useMock || this.endpoint.length > 0;
   }
 
   getEndpoint(): string {
@@ -111,7 +147,7 @@ export class GraphQLClient {
         if (!refreshToken) return false;
 
         if (this.useMock) {
-          const data = await this.mockServer.execute<{ refreshSession: AuthPayload }>('RefreshSession', {
+          const data = await this.getMockServer().execute<{ refreshSession: AuthPayload }>('RefreshSession', {
             refreshToken,
           });
           await this.tokenStore.saveSession({
@@ -121,6 +157,8 @@ export class GraphQLClient {
           });
           return true;
         }
+
+        if (!this.endpoint) return false;
 
         const res = await this.fetchImpl(this.endpoint, {
           method: 'POST',
@@ -159,7 +197,20 @@ export class GraphQLClient {
   ): Promise<T> {
     const requireAuth = options.requireAuth ?? true;
 
-    if (requireAuth && !this.useMock) {
+    if (this.useMock) {
+      return this.getMockServer().execute<T>(operationName, variables);
+    }
+
+    if (!this.endpoint) {
+      throw new GraphQLClientError(
+        'INTERNAL',
+        'API endpoint is not configured. Set EXPO_PUBLIC_API_URL to connect to the backend.',
+        0,
+        'unconfigured',
+      );
+    }
+
+    if (requireAuth) {
       const session = await this.tokenStore.loadSession();
       if (session) {
         const expiresMs = Date.parse(session.expiresAt);
@@ -167,10 +218,6 @@ export class GraphQLClient {
           await this.attemptRefresh();
         }
       }
-    }
-
-    if (this.useMock) {
-      return this.mockServer.execute<T>(operationName, variables);
     }
 
     const executeOnce = async (): Promise<{ data?: T; unauthorized: boolean; error?: GraphQLClientError }> => {
@@ -184,20 +231,33 @@ export class GraphQLClient {
         }
       }
 
-      const res = await this.fetchImpl(this.endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          query: OPERATIONS[operationName],
-          operationName,
-          variables,
-        }),
-      });
+      let res: GraphQLFetchResponse;
+      try {
+        res = await this.fetchImpl(this.endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            query: OPERATIONS[operationName],
+            operationName,
+            variables,
+          }),
+        });
+      } catch {
+        return {
+          unauthorized: false,
+          error: new GraphQLClientError(
+            'INTERNAL',
+            'Unable to reach the server. Check your internet connection and try again.',
+            0,
+            'offline',
+          ),
+        };
+      }
 
       if (res.status === 401) {
         return {
           unauthorized: true,
-          error: new GraphQLClientError('UNAUTHENTICATED', 'Authentication required.', 401),
+          error: new GraphQLClientError('UNAUTHENTICATED', 'Authentication required.', 401, 'http'),
         };
       }
 
@@ -205,7 +265,7 @@ export class GraphQLClient {
         const code: ErrorCode = res.status === 429 ? 'RATE_LIMITED' : res.status === 403 ? 'FORBIDDEN' : 'INTERNAL';
         return {
           unauthorized: false,
-          error: new GraphQLClientError(code, `Request failed with status ${res.status}.`, res.status),
+          error: new GraphQLClientError(code, `Request failed with status ${res.status}.`, res.status, 'http'),
         };
       }
 
@@ -216,12 +276,12 @@ export class GraphQLClient {
         if (code === 'UNAUTHENTICATED') {
           return {
             unauthorized: true,
-            error: new GraphQLClientError('UNAUTHENTICATED', first.message, 401),
+            error: new GraphQLClientError('UNAUTHENTICATED', first.message, 401, 'graphql'),
           };
         }
         return {
           unauthorized: false,
-          error: new GraphQLClientError(code, first.message, res.status),
+          error: new GraphQLClientError(code, first.message, res.status, 'graphql'),
         };
       }
 

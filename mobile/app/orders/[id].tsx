@@ -12,7 +12,12 @@ import { useLocalSearchParams } from 'expo-router';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import { formatEtaBasis, formatOrderStatus, formatPaise } from '../../src/domain/format.ts';
-import { getErrorPresentation, type ErrorPresentation } from '../../src/errors/errorMap.ts';
+import {
+  getApiNotConfiguredPresentation,
+  getErrorPresentation,
+  getOfflineErrorPresentation,
+  type ErrorPresentation,
+} from '../../src/errors/errorMap.ts';
 import type { CancelOrderResult, Order, OrderStatus } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
 import { COLORS } from '../../src/theme/colors.ts';
@@ -34,15 +39,30 @@ export default function OrderDetailScreen() {
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
       setError(null);
+      const cachedOrders = await cache.getLastOrders().catch(() => null);
+      const cachedOrder = cachedOrders?.find((o) => o.id === id) ?? null;
+      if (cachedOrder && !isRefresh) {
+        setOrder(cachedOrder);
+      }
       try {
         const data = await client.request<{ order: Order | null }>('Order', { id });
         setOrder(data.order);
         if (data.order) {
-          await cache.saveLastOrders([data.order]).catch(() => undefined);
+          const merged = [data.order, ...(cachedOrders ?? []).filter((o) => o.id !== data.order!.id)].slice(0, 20);
+          await cache.saveLastOrders(merged).catch(() => undefined);
         }
       } catch (err) {
         if (err instanceof GraphQLClientError) {
-          setError(getErrorPresentation(err.code, err.message));
+          if (err.kind === 'unconfigured') {
+            setError(getApiNotConfiguredPresentation());
+          } else if (err.kind === 'offline') {
+            const detail = cachedOrder
+              ? 'Offline. Showing last cached order status; cancelling requires a live connection.'
+              : 'Offline. Connect to the internet to load order status.';
+            setError(getOfflineErrorPresentation('read', detail));
+          } else {
+            setError(getErrorPresentation(err.code, err.message));
+          }
         } else {
           setError(getErrorPresentation('INTERNAL'));
         }
@@ -74,7 +94,13 @@ export default function OrderDetailScreen() {
       }
     } catch (err) {
       if (err instanceof GraphQLClientError) {
-        setError(getErrorPresentation(err.code, err.message));
+        if (err.kind === 'unconfigured') {
+          setError(getApiNotConfiguredPresentation());
+        } else if (err.kind === 'offline') {
+          setError(getOfflineErrorPresentation('write', 'You are offline. Cancelling an order requires a live connection.'));
+        } else {
+          setError(getErrorPresentation(err.code, err.message));
+        }
       } else {
         setError(getErrorPresentation('INTERNAL'));
       }
