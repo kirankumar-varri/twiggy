@@ -157,7 +157,7 @@ func canonicalToolSignature(toolName string, args json.RawMessage) string {
 	}
 	var v any
 	if err := json.Unmarshal(trimmed, &v); err != nil {
-		return toolName + "|" + string(trimmed)
+		return toolName + "|" + strings.Join(strings.Fields(string(trimmed)), "")
 	}
 	return toolName + "|" + canonicalJSON(v)
 }

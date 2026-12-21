@@ -332,6 +332,43 @@ func (r *Runtime) RunTurn(ctx context.Context, req TurnRequest, emit func(Event)
 				continue
 			}
 
+			// Strict JSON & AUD-001 argument validation before touching budget or MCP.
+			if argErr := ValidateToolArgs(tc.Name, tc.Args); argErr != nil {
+				te := &ToolError{
+					Code:       CodeValidationError,
+					Message:    argErr.Error(),
+					Suggestion: "Provide a valid JSON object matching only the declared tool parameters and bounds.",
+					Retryable:  false,
+				}
+				emit(Event{Type: EventToolCall, Data: map[string]any{
+					"name":    tc.Name,
+					"args":    RedactToolArgs(tc.Name, tc.Args),
+					"blocked": true,
+				}})
+				emit(Event{Type: EventToolResult, Data: map[string]any{
+					"name":    tc.Name,
+					"summary": "Invalid tool arguments rejected",
+					"error":   CodeValidationError,
+				}})
+				modelMessages = append(modelMessages, Message{
+					Role: RoleTool,
+					ToolResult: &ToolMessage{
+						CallID:  tc.ID,
+						Name:    tc.Name,
+						Content: WrapToolError(tc.Name, te),
+						IsError: true,
+					},
+				})
+				if lpErr := budget.RecordNoProgress(); lpErr != nil {
+					stopReason = "loop_detected"
+					finalReply = "I stopped because repeated tool arguments were invalid. No unapproved order was placed."
+					emit(Event{Type: EventError, Data: map[string]any{"code": "LOOP_DETECTED", "message": finalReply}})
+					loopBroken = true
+					break
+				}
+				continue
+			}
+
 			// Enforce hard tool-call budget & loop detection (SEC-11).
 			if err := budget.ConsumeToolCall(tc.Name, tc.Args); err != nil {
 				if errors.Is(err, ErrToolBudgetExhausted) {
@@ -405,8 +442,32 @@ func (r *Runtime) RunTurn(ctx context.Context, req TurnRequest, emit func(Event)
 				continue
 			}
 
-			// Wrap validated tool result in untrusted-data delimiters (SEC-06).
-			wrapped, _ := WrapUntrustedToolResult(tc.Name, rawOut)
+			// Also validate output via WrapUntrustedToolResult so all external data (including
+			// restaurant_name and dish name, AUD-007) stays inside the untrusted wrapper.
+			wrapped, wrapErr := WrapUntrustedToolResult(tc.Name, rawOut)
+			if wrapErr != nil {
+				te := &ToolError{
+					Code:       CodeValidationError,
+					Message:    "tool output could not be safely wrapped",
+					Suggestion: "Do not trust this payload; inform the user and stop or try a different option.",
+					Retryable:  false,
+				}
+				emit(Event{Type: EventToolResult, Data: map[string]any{
+					"name":    tc.Name,
+					"summary": "Invalid tool output rejected",
+					"error":   CodeValidationError,
+				}})
+				modelMessages = append(modelMessages, Message{
+					Role: RoleTool,
+					ToolResult: &ToolMessage{
+						CallID:  tc.ID,
+						Name:    tc.Name,
+						Content: WrapToolError(tc.Name, te),
+						IsError: true,
+					},
+				})
+				continue
+			}
 			summary := SummarizeToolResult(tc.Name, rawOut)
 			emit(Event{Type: EventToolResult, Data: map[string]any{
 				"name":    tc.Name,
