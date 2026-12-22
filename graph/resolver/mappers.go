@@ -28,15 +28,16 @@ func toModelUser(u domain.User) *model.User {
 		allergens = []string{}
 	}
 	return &model.User{
-		ID:           u.ID,
-		Email:        u.Email,
-		Name:         u.Name,
-		Diet:         model.Diet(u.Diet),
-		Allergens:    allergens,
-		City:         u.City,
-		BudgetPaise:  budget,
-		ApprovalMode: toModelApprovalMode(u.ApprovalMode),
-		CreatedAt:    u.CreatedAt,
+		ID:                       u.ID,
+		Email:                    u.Email,
+		Name:                     u.Name,
+		Diet:                     model.Diet(u.Diet),
+		Allergens:                allergens,
+		AllergenProfileCompleted: u.AllergenProfileCompleted,
+		City:                     u.City,
+		BudgetPaise:              budget,
+		ApprovalMode:             toModelApprovalMode(u.ApprovalMode),
+		CreatedAt:                u.CreatedAt,
 	}
 }
 

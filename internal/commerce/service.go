@@ -93,6 +93,9 @@ func (e *Engine) SearchRestaurants(_ context.Context, p auth.Principal, in Searc
 		effectiveUser.Diet = domain.DietVeg
 	}
 
+	browseUser := effectiveUser
+	browseUser.AllergenProfileCompleted = true
+
 	var results []RestaurantSummary
 	for _, r := range e.store.restaurants {
 		if openOnly && !r.IsOpen {
@@ -108,7 +111,8 @@ func (e *Engine) SearchRestaurants(_ context.Context, p auth.Principal, in Searc
 			continue
 		}
 
-		// Require at least one safe dish matching requested filters and query.
+		// Require at least one browsable dish matching requested diet/allergen filters and query.
+		// Users with an incomplete allergen profile can browse; ordering still hard-blocks.
 		dishIDs := e.store.dishesByR[r.ID]
 		minPrep := 0
 		matchedDish := false
@@ -118,7 +122,7 @@ func (e *Engine) SearchRestaurants(_ context.Context, p auth.Principal, in Searc
 
 		for _, did := range dishIDs {
 			d := e.store.dishes[did]
-			if !policy.CheckDish(effectiveUser, d).Safe {
+			if !policy.CheckDish(browseUser, d).Safe {
 				continue
 			}
 			if in.MaxPricePaise != nil {
@@ -201,15 +205,22 @@ func (e *Engine) GetMenu(_ context.Context, p auth.Principal, in GetMenuInput) (
 		return GetMenuOutput{}, domain.NewError(domain.ErrNotFound, "restaurant not found")
 	}
 
+	browseUser := user
+	browseUser.AllergenProfileCompleted = true
+
 	dishes := make([]MenuDish, 0, len(e.store.dishesByR[r.ID]))
 	hiddenCount := 0
 	hiddenUnverified := 0
 	for _, did := range e.store.dishesByR[r.ID] {
 		d := e.store.dishes[did]
 		chk := policy.CheckDish(user, d)
-		if !chk.Safe && !in.IncludeUnsafe {
+		hideChk := chk
+		if !user.AllergenProfileCompleted {
+			hideChk = policy.CheckDish(browseUser, d)
+		}
+		if !hideChk.Safe && !in.IncludeUnsafe {
 			hiddenCount++
-			if chk.Code == domain.ErrAllergenUnverified {
+			if hideChk.Code == domain.ErrAllergenUnverified {
 				hiddenUnverified++
 			}
 			continue
@@ -684,7 +695,8 @@ func (e *Engine) UpdateProfile(_ context.Context, p auth.Principal, in UpdatePro
 		u.Diet = d
 	}
 	if in.Allergens != nil {
-		u.Allergens = policy.NormalizeAllergens(*in.Allergens)
+		u.Allergens = nonNilStrings(policy.NormalizeAllergens(*in.Allergens))
+		u.AllergenProfileCompleted = true
 	}
 	if in.City != nil && strings.TrimSpace(*in.City) != "" {
 		u.City = strings.TrimSpace(*in.City)

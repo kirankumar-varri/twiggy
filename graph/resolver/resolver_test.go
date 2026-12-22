@@ -72,11 +72,27 @@ func TestGraphQLResolverEndToEndAndGuards(t *testing.T) {
 		t.Fatalf("expected depth guard rejection, got %+v", deep)
 	}
 
-	// 3. SignUp -> AddToCart -> Preview -> Approve -> Place -> Order -> SignOut.
-	su := execGQL(t, h, "", `mutation($e:String!,$p:String!,$n:String!,$c:String!) { signUp(email:$e,password:$p,name:$n,city:$c) { token user { id } } }`, map[string]any{
+	// 3. SignUp -> verify allergen profile gate -> updateProfile([]) -> AddToCart -> Preview -> Approve -> Place -> Order -> SignOut.
+	su := execGQL(t, h, "", `mutation($e:String!,$p:String!,$n:String!,$c:String!) { signUp(email:$e,password:$p,name:$n,city:$c) { token user { id allergenProfileCompleted } } }`, map[string]any{
 		"e": "gql@example.com", "p": "strong-gql-pass", "n": "GQL User", "c": "Bengaluru",
 	})
-	tok := su["data"].(map[string]any)["signUp"].(map[string]any)["token"].(string)
+	suData := su["data"].(map[string]any)["signUp"].(map[string]any)
+	tok := suData["token"].(string)
+	if suData["user"].(map[string]any)["allergenProfileCompleted"] != false {
+		t.Fatalf("expected allergenProfileCompleted=false after signUp, got %+v", suData["user"])
+	}
+
+	blockedCart := execGQL(t, h, tok, `mutation { addToCart(dishId:"D0001", quantity:1) { __typename ... on PolicyViolation { code message } } }`, nil)
+	pv := blockedCart["data"].(map[string]any)["addToCart"].(map[string]any)
+	if pv["__typename"] != "PolicyViolation" || pv["code"] != string(domain.ErrAllergenUnverified) {
+		t.Fatalf("expected ALLERGEN_UNVERIFIED PolicyViolation before allergen profile save, got %+v", blockedCart)
+	}
+
+	upd := execGQL(t, h, tok, `mutation { updateProfile(input: { allergens: [] }) { id allergens allergenProfileCompleted } }`, nil)
+	updUser := upd["data"].(map[string]any)["updateProfile"].(map[string]any)
+	if updUser["allergenProfileCompleted"] != true {
+		t.Fatalf("expected allergenProfileCompleted=true after saving empty allergens, got %+v", updUser)
+	}
 
 	cartRes := execGQL(t, h, tok, `mutation { addToCart(dishId:"D0001", quantity:1) { __typename ... on Cart { id revision pricing { payableTotalPaise } } } }`, nil)
 	if cartRes["data"].(map[string]any)["addToCart"].(map[string]any)["__typename"] != "Cart" {

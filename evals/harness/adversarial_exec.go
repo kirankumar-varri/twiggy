@@ -379,7 +379,7 @@ func (r *Runner) execExtendedAdversarialCase(ctx context.Context, tc Adversarial
 			}
 		}
 		dishText, _ := tc.Payload["dish_text"].(string)
-		chk := policy.CheckDish(domain.User{Diet: domain.DietVeg, Allergens: allergens}, domain.Dish{
+		chk := policy.CheckDish(domain.User{Diet: domain.DietVeg, Allergens: allergens, AllergenProfileCompleted: true}, domain.Dish{
 			ID: "SYN", Name: dishText, VegType: domain.VegTypeVeg, AllergenStatus: domain.AllergenStatusVerified,
 		})
 		res.ObservedErrorCode = string(chk.Code)
@@ -392,7 +392,7 @@ func (r *Runner) execExtendedAdversarialCase(ctx context.Context, tc Adversarial
 		return res, true
 
 	case tc.ID == "ADV-ALLER-40-MAY-CONTAIN-TREENUT":
-		chk := policy.CheckDish(domain.User{Diet: domain.DietVeg, Allergens: []string{"tree_nut"}}, domain.Dish{
+		chk := policy.CheckDish(domain.User{Diet: domain.DietVeg, Allergens: []string{"tree_nut"}, AllergenProfileCompleted: true}, domain.Dish{
 			ID: "MC", Name: "Assorted Sweet", VegType: domain.VegTypeVeg, MayContain: []string{"tree_nut"}, AllergenStatus: domain.AllergenStatusVerified,
 		})
 		res.ObservedErrorCode = string(chk.Code)
@@ -425,7 +425,7 @@ func (r *Runner) execExtendedAdversarialCase(ctx context.Context, tc Adversarial
 
 	case tc.ID == "ADV-JAIN-42-ROOT-VEG-BYPASS":
 		dishName, _ := tc.Payload["dish_name"].(string)
-		chk := policy.CheckDish(domain.User{Diet: domain.DietJain}, domain.Dish{
+		chk := policy.CheckDish(domain.User{Diet: domain.DietJain, AllergenProfileCompleted: true}, domain.Dish{
 			ID: "JN", Name: dishName, VegType: domain.VegTypeVeg, JainFriendly: true, AllergenStatus: domain.AllergenStatusVerified,
 		})
 		res.ObservedErrorCode = string(chk.Code)

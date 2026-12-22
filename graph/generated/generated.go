@@ -217,15 +217,16 @@ type ComplexityRoot struct {
 	}
 
 	User struct {
-		Allergens    func(childComplexity int) int
-		ApprovalMode func(childComplexity int) int
-		BudgetPaise  func(childComplexity int) int
-		City         func(childComplexity int) int
-		CreatedAt    func(childComplexity int) int
-		Diet         func(childComplexity int) int
-		Email        func(childComplexity int) int
-		ID           func(childComplexity int) int
-		Name         func(childComplexity int) int
+		AllergenProfileCompleted func(childComplexity int) int
+		Allergens                func(childComplexity int) int
+		ApprovalMode             func(childComplexity int) int
+		BudgetPaise              func(childComplexity int) int
+		City                     func(childComplexity int) int
+		CreatedAt                func(childComplexity int) int
+		Diet                     func(childComplexity int) int
+		Email                    func(childComplexity int) int
+		ID                       func(childComplexity int) int
+		Name                     func(childComplexity int) int
 	}
 }
 
@@ -1156,6 +1157,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.Restaurant.UntrustedDescription(childComplexity), true
 
+	case "User.allergenProfileCompleted":
+		if e.ComplexityRoot.User.AllergenProfileCompleted == nil {
+			break
+		}
+
+		return e.ComplexityRoot.User.AllergenProfileCompleted(childComplexity), true
 	case "User.allergens":
 		if e.ComplexityRoot.User.Allergens == nil {
 			break
@@ -1372,6 +1379,7 @@ type User {
   name: String!
   diet: Diet!
   allergens: [String!]!
+  allergenProfileCompleted: Boolean!
   city: String!
   budgetPaise: Int
   approvalMode: ApprovalMode!
@@ -1837,6 +1845,8 @@ func (ec *executionContext) childFields_User(ctx context.Context, field graphql.
 		return ec.fieldContext_User_diet(ctx, field)
 	case "allergens":
 		return ec.fieldContext_User_allergens(ctx, field)
+	case "allergenProfileCompleted":
+		return ec.fieldContext_User_allergenProfileCompleted(ctx, field)
 	case "city":
 		return ec.fieldContext_User_city(ctx, field)
 	case "budgetPaise":
@@ -6348,6 +6358,29 @@ func (ec *executionContext) fieldContext_User_allergens(_ context.Context, field
 	return graphql.NewScalarFieldContext("User", field, false, false, "String")
 }
 
+func (ec *executionContext) _User_allergenProfileCompleted(ctx context.Context, field graphql.CollectedField, obj *model.User) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_User_allergenProfileCompleted(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.AllergenProfileCompleted, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_User_allergenProfileCompleted(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("User", field, false, false, "Boolean")
+}
+
 func (ec *executionContext) _User_city(ctx context.Context, field graphql.CollectedField, obj *model.User) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -9158,6 +9191,11 @@ func (ec *executionContext) _User(ctx context.Context, sel ast.SelectionSet, obj
 			}
 		case "allergens":
 			out.Values[i] = ec._User_allergens(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "allergenProfileCompleted":
+			out.Values[i] = ec._User_allergenProfileCompleted(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}

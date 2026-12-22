@@ -71,6 +71,7 @@ type User {
   name: String!
   diet: Diet!
   allergens: [String!]!
+  allergenProfileCompleted: Boolean!
   city: String!
   budgetPaise: Int
   approvalMode: ApprovalMode!

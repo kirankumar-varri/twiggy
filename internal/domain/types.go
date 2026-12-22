@@ -4,16 +4,17 @@ import "time"
 
 // User stores account and dietary/safety profile fields.
 type User struct {
-	ID           string        `json:"id"`
-	Email        string        `json:"email"`
-	Name         string        `json:"name"`
-	Diet         Diet          `json:"diet"`
-	Allergens    []string      `json:"allergens"`
-	City         string        `json:"city"`
-	BudgetPaise  *int64        `json:"budget_paise,omitempty"`
-	ApprovalMode ApprovalMode  `json:"approval_mode"`
-	Kind         PrincipalKind `json:"kind"`
-	CreatedAt    time.Time     `json:"created_at"`
+	ID                       string        `json:"id"`
+	Email                    string        `json:"email"`
+	Name                     string        `json:"name"`
+	Diet                     Diet          `json:"diet"`
+	Allergens                []string      `json:"allergens"`
+	AllergenProfileCompleted bool          `json:"allergen_profile_completed"`
+	City                     string        `json:"city"`
+	BudgetPaise              *int64        `json:"budget_paise,omitempty"`
+	ApprovalMode             ApprovalMode  `json:"approval_mode"`
+	Kind                     PrincipalKind `json:"kind"`
+	CreatedAt                time.Time     `json:"created_at"`
 }
 
 // Address represents a saved delivery location scoped to a single user.

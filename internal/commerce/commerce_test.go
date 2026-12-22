@@ -64,8 +64,8 @@ func setupFixture(t *testing.T) (*MemoryStore, *approval.Service, *Engine, auth.
 		Allergens: []string{"dairy"}, AllergenStatus: domain.AllergenStatusVerified, PricePaise: 30000, PrepMinutes: 15, Rating: 4.3,
 	})
 
-	alice := domain.User{ID: "u-alice", Name: "Alice", Diet: domain.DietVeg, Allergens: []string{"peanut"}, City: "Bengaluru", ApprovalMode: domain.ApprovalModeExplicitApp, Kind: domain.PrincipalKindUser}
-	bob := domain.User{ID: "u-bob", Name: "Bob", Diet: domain.DietJain, City: "Bengaluru", ApprovalMode: domain.ApprovalModeExplicitApp, Kind: domain.PrincipalKindUser}
+	alice := domain.User{ID: "u-alice", Name: "Alice", Diet: domain.DietVeg, Allergens: []string{"peanut"}, AllergenProfileCompleted: true, City: "Bengaluru", ApprovalMode: domain.ApprovalModeExplicitApp, Kind: domain.PrincipalKindUser}
+	bob := domain.User{ID: "u-bob", Name: "Bob", Diet: domain.DietJain, AllergenProfileCompleted: true, City: "Bengaluru", ApprovalMode: domain.ApprovalModeExplicitApp, Kind: domain.PrincipalKindUser}
 	store.UpsertUser(alice)
 	store.UpsertUser(bob)
 

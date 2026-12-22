@@ -37,14 +37,15 @@ func makePGUser(t *testing.T, store *PostgresStore, diet domain.Diet, allergens 
 	ctx := context.Background()
 	id := newID("tusr_")
 	u := domain.User{
-		ID:           id,
-		Email:        id + "@test.local",
-		Name:         "Test User",
-		Diet:         diet,
-		Allergens:    allergens,
-		City:         "Bengaluru",
-		ApprovalMode: mode,
-		Kind:         domain.PrincipalKindUser,
+		ID:                       id,
+		Email:                    id + "@test.local",
+		Name:                     "Test User",
+		Diet:                     diet,
+		Allergens:                allergens,
+		AllergenProfileCompleted: true,
+		City:                     "Bengaluru",
+		ApprovalMode:             mode,
+		Kind:                     domain.PrincipalKindUser,
 	}
 	if err := store.UpsertUser(ctx, u); err != nil {
 		t.Fatalf("UpsertUser failed: %v", err)

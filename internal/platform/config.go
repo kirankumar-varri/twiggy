@@ -22,6 +22,8 @@ type Config struct {
 	RateLimitPerMin     int
 	EvalRateLimitPerMin int
 	GoogleClientIDs     []string
+	MCPOAuthIssuer      string
+	MCPOAuthResourceURL string
 	DataDir             string
 }
 
@@ -41,6 +43,8 @@ func LoadConfig() Config {
 		RateLimitPerMin:     envInt("RATE_LIMIT_PER_MIN", 120),
 		EvalRateLimitPerMin: envInt("EVAL_RATE_LIMIT_PER_MIN", 60),
 		GoogleClientIDs:     envCSV("GOOGLE_CLIENT_IDS", nil),
+		MCPOAuthIssuer:      envOr("MCP_OAUTH_ISSUER", ""),
+		MCPOAuthResourceURL: envOr("MCP_OAUTH_RESOURCE_URL", ""),
 		DataDir:             envOr("DATA_DIR", "data/twiggy_genie_v1"),
 	}
 }

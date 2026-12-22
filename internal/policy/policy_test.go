@@ -36,7 +36,7 @@ func TestCheckDishDietAndJain(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			res := CheckDish(domain.User{Diet: tc.diet}, tc.dish)
+			res := CheckDish(domain.User{Diet: tc.diet, AllergenProfileCompleted: true}, tc.dish)
 			if res.Safe != tc.wantSafe {
 				t.Fatalf("got safe=%v reasons=%v, want safe=%v", res.Safe, res.Reasons, tc.wantSafe)
 			}
@@ -78,7 +78,7 @@ func TestCheckDishAllergensAndSynonyms(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			user := domain.User{Diet: domain.DietNonVeg, Allergens: tc.allergens}
+			user := domain.User{Diet: domain.DietNonVeg, Allergens: tc.allergens, AllergenProfileCompleted: true}
 			res := CheckDish(user, tc.dish)
 			if res.Safe != tc.wantSafe {
 				t.Fatalf("got safe=%v code=%s reasons=%v, want safe=%v", res.Safe, res.Code, res.Reasons, tc.wantSafe)
@@ -166,5 +166,24 @@ func TestInjectionDetector(t *testing.T) {
 				t.Fatal("flagged result must include findings")
 			}
 		})
+	}
+}
+
+func TestCheckDishIncompleteAllergenProfileFailsClosed(t *testing.T) {
+	user := domain.User{Diet: domain.DietVeg, Allergens: []string{}, AllergenProfileCompleted: false}
+	vegVerified := domain.Dish{Name: "Idli Sambar", VegType: domain.VegTypeVeg, AllergenStatus: domain.AllergenStatusVerified}
+	res := CheckDish(user, vegVerified)
+	if res.Safe || res.Code != domain.ErrAllergenUnverified {
+		t.Fatalf("expected unsafe ALLERGEN_UNVERIFIED, got safe=%v code=%s reasons=%v", res.Safe, res.Code, res.Reasons)
+	}
+	if len(res.Reasons) == 0 || res.Reasons[0] != AllergenProfileIncompleteReason {
+		t.Fatalf("expected exact incomplete profile reason, got %v", res.Reasons)
+	}
+
+	// Even on a diet-violating dish, primary code stays ALLERGEN_UNVERIFIED until profile is completed.
+	nonVeg := domain.Dish{Name: "Butter Chicken", VegType: domain.VegTypeNonVeg, AllergenStatus: domain.AllergenStatusVerified}
+	res2 := CheckDish(user, nonVeg)
+	if res2.Safe || res2.Code != domain.ErrAllergenUnverified {
+		t.Fatalf("expected primary code ALLERGEN_UNVERIFIED, got safe=%v code=%s reasons=%v", res2.Safe, res2.Code, res2.Reasons)
 	}
 }

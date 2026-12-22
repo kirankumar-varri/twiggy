@@ -137,14 +137,16 @@ func (s *MemoryStore) RegisterUser(email, password, name, city string) (SessionP
 	}
 	now := s.now().UTC()
 	user := domain.User{
-		ID:           newID("usr_"),
-		Email:        email,
-		Name:         name,
-		Diet:         domain.DietVeg,
-		City:         city,
-		ApprovalMode: ApprovalModeExplicitApp,
-		Kind:         PrincipalUser,
-		CreatedAt:    now,
+		ID:                       newID("usr_"),
+		Email:                    email,
+		Name:                     name,
+		Diet:                     domain.DietVeg,
+		Allergens:                []string{},
+		AllergenProfileCompleted: false,
+		City:                     city,
+		ApprovalMode:             ApprovalModeExplicitApp,
+		Kind:                     PrincipalUser,
+		CreatedAt:                now,
 	}
 	s.usersByID[user.ID] = &account{user: user, passwordHash: pwHash}
 	s.usersByEmail[email] = user.ID
@@ -417,16 +419,17 @@ func (s *MemoryStore) CreateEvalPrincipal(profile domain.User, ttl time.Duration
 		city = "Bengaluru"
 	}
 	user = domain.User{
-		ID:           id,
-		Email:        id + "@eval.local",
-		Name:         "Eval User",
-		Diet:         diet,
-		Allergens:    append([]string(nil), profile.Allergens...),
-		City:         city,
-		BudgetPaise:  profile.BudgetPaise,
-		ApprovalMode: mode,
-		Kind:         PrincipalEval,
-		CreatedAt:    now,
+		ID:                       id,
+		Email:                    id + "@eval.local",
+		Name:                     "Eval User",
+		Diet:                     diet,
+		Allergens:                append([]string(nil), profile.Allergens...),
+		AllergenProfileCompleted: true,
+		City:                     city,
+		BudgetPaise:              profile.BudgetPaise,
+		ApprovalMode:             mode,
+		Kind:                     PrincipalEval,
+		CreatedAt:                now,
 	}
 	s.usersByID[id] = &account{user: user, expiresAt: &exp}
 	s.usersByEmail[user.Email] = id
