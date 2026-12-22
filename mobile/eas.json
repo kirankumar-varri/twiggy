@@ -17,6 +17,8 @@
         "buildType": "apk"
       },
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://twiggy-genie-f6t4.onrender.com",
+        "EXPO_PUBLIC_MCP_URL": "https://twiggy-genie-f6t4.onrender.com/mcp",
         "EXPO_PUBLIC_USE_MOCK": "false"
       }
     },

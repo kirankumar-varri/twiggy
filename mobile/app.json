@@ -7,7 +7,11 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
-    "platforms": ["ios", "android", "web"],
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ],
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.twiggy.genie"
@@ -27,9 +31,12 @@
         "expo-build-properties",
         {
           "android": {
+            "kotlinVersion": "1.9.25",
             "enableProguardInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
-            "buildArchs": ["arm64-v8a"],
+            "buildArchs": [
+              "arm64-v8a"
+            ],
             "usesCleartextTraffic": false
           }
         }
@@ -40,7 +47,13 @@
     },
     "extra": {
       "apiUrl": "",
-      "mcpUrl": ""
+      "mcpUrl": "",
+      "router": {
+        "origin": false
+      },
+      "eas": {
+        "projectId": "44f2f8a1-78b0-42d4-9ce1-13a533bd86c6"
+      }
     }
   }
 }
