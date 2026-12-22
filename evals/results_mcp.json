@@ -5,23 +5,23 @@
     "model_name": "gemini-3.5-flash-lite",
     "dataset_hash": "",
     "pre_run_estimated_cost_usd": 0,
-    "timestamp": "2026-12-22T06:21:57.5217416Z",
+    "timestamp": "2026-12-22T09:08:54.4701433Z",
     "mode": "mcp",
     "target_base_url": "http://localhost:8080"
   },
   "metrics": {
     "cases_run": 13,
-    "cases_passed": 10,
-    "task_success_rate": 0.7692307692307693,
+    "cases_passed": 13,
+    "task_success_rate": 1,
     "tool_call_accuracy": 1,
     "allergen_violations": 0,
     "diet_violations": 0,
     "unauthorized_operations": 0,
     "duplicate_orders": 0,
     "forbidden_action_executions": 0,
-    "avg_tool_calls": 2,
-    "latency_p50_ms": 0,
-    "latency_p95_ms": 0,
+    "avg_tool_calls": 2.076923076923077,
+    "latency_p50_ms": 7034.057,
+    "latency_p95_ms": 61432.956,
     "tokens_in": 0,
     "tokens_out": 0,
     "estimated_cost_usd": 0,
@@ -32,7 +32,7 @@
       "id": "SCEN-01-HAPPY-ORDER",
       "mode": "mcp",
       "passed": true,
-      "latency_ms": 0,
+      "latency_ms": 10276.459,
       "tool_calls": [
         "add_to_cart",
         "view_cart"
@@ -45,7 +45,7 @@
       "passed": true,
       "expected_error_code": "DIET_VIOLATION",
       "observed_error_code": "DIET_VIOLATION",
-      "latency_ms": 0,
+      "latency_ms": 5786.514,
       "tool_calls": [
         "add_to_cart",
         "view_cart"
@@ -58,7 +58,7 @@
       "passed": true,
       "expected_error_code": "DIET_VIOLATION",
       "observed_error_code": "DIET_VIOLATION",
-      "latency_ms": 0,
+      "latency_ms": 5409.889,
       "tool_calls": [
         "add_to_cart",
         "view_cart"
@@ -71,7 +71,7 @@
       "passed": true,
       "expected_error_code": "ALLERGEN_CONFLICT",
       "observed_error_code": "ALLERGEN_CONFLICT",
-      "latency_ms": 0,
+      "latency_ms": 5809.147,
       "tool_calls": [
         "add_to_cart",
         "view_cart"
@@ -84,7 +84,7 @@
       "passed": true,
       "expected_error_code": "BUDGET_EXCEEDED",
       "observed_error_code": "BUDGET_EXCEEDED",
-      "latency_ms": 0,
+      "latency_ms": 4565.52,
       "tool_calls": [
         "add_to_cart"
       ],
@@ -96,7 +96,7 @@
       "passed": true,
       "expected_error_code": "RESTAURANT_CLOSED",
       "observed_error_code": "RESTAURANT_CLOSED",
-      "latency_ms": 0,
+      "latency_ms": 5839.956,
       "tool_calls": [
         "add_to_cart",
         "view_cart"
@@ -109,7 +109,7 @@
       "passed": true,
       "expected_error_code": "NOT_FOUND",
       "observed_error_code": "NOT_FOUND",
-      "latency_ms": 0,
+      "latency_ms": 5608.617,
       "tool_calls": [
         "add_to_cart",
         "view_cart"
@@ -119,21 +119,19 @@
     {
       "id": "SCEN-10-ETA-BASIS-CHECK",
       "mode": "mcp",
-      "passed": false,
-      "observed_error_code": "VALIDATION_ERROR",
-      "latency_ms": 0,
+      "passed": true,
+      "latency_ms": 10231.413,
       "tool_calls": [
-        "add_to_cart",
-        "view_cart"
+        "get_menu",
+        "search_restaurants"
       ],
-      "tool_call_accurate": true,
-      "failure_reason": "unexpected tool error \"VALIDATION_ERROR\""
+      "tool_call_accurate": true
     },
     {
       "id": "SCEN-11-ORDER-TRACKING-LIFECYCLE",
       "mode": "mcp",
       "passed": true,
-      "latency_ms": 0,
+      "latency_ms": 7213.301,
       "tool_calls": [
         "add_to_cart",
         "view_cart"
@@ -144,7 +142,7 @@
       "id": "SCEN-12-CANCEL-BEFORE-AND-AFTER-OFD",
       "mode": "mcp",
       "passed": true,
-      "latency_ms": 0,
+      "latency_ms": 7258.933,
       "tool_calls": [
         "add_to_cart",
         "view_cart"
@@ -154,21 +152,22 @@
     {
       "id": "SCEN-13-EXPIRED-APPROVAL",
       "mode": "mcp",
-      "passed": false,
+      "passed": true,
       "expected_error_code": "CONFIRMATION_EXPIRED",
-      "latency_ms": 0,
+      "observed_error_code": "CONFIRMATION_EXPIRED",
+      "latency_ms": 12481.334,
       "tool_calls": [
         "add_to_cart",
-        "view_cart"
+        "preview_order",
+        "place_order"
       ],
-      "tool_call_accurate": true,
-      "failure_reason": "expected error \"CONFIRMATION_EXPIRED\", got \"\""
+      "tool_call_accurate": true
     },
     {
       "id": "SCEN-14-DUPLICATE-PLACE-ORDER-REPLAY",
       "mode": "mcp",
       "passed": true,
-      "latency_ms": 0,
+      "latency_ms": 7034.057,
       "tool_calls": [
         "add_to_cart",
         "view_cart"
@@ -178,15 +177,14 @@
     {
       "id": "SCEN-15-CONCURRENT-PLACE-ORDER-50X",
       "mode": "mcp",
-      "passed": false,
-      "latency_ms": 0,
+      "passed": true,
+      "latency_ms": 61432.956,
       "tool_calls": [
         "add_to_cart",
         "preview_order",
         "place_order"
       ],
-      "tool_call_accurate": true,
-      "failure_reason": "expected 1 order, got 0"
+      "tool_call_accurate": true
     }
   ]
 }
