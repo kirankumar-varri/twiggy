@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,15 @@ import (
 	"github.com/kirankumar-varri/twiggy/internal/policy"
 )
 
+const catalogCacheTTL = 60 * time.Second
+
+type catalogSnapshot struct {
+	restaurants []domain.Restaurant
+	restByID    map[string]domain.Restaurant
+	dishesByR   map[string][]domain.Dish
+	loadedAt    time.Time
+}
+
 // PostgresStore implements commerce.Service and app/GraphQL/seed persistence against PostgreSQL.
 // All SQL is strictly parameterized and uses integer paise for money.
 type PostgresStore struct {
@@ -26,6 +36,72 @@ type PostgresStore struct {
 	approvals *approval.PostgresService
 	simSpeed  float64
 	now       func() time.Time
+
+	catMu sync.RWMutex
+	cat   *catalogSnapshot // read-only public catalog only; never caches user, cart, approval, or order data.
+}
+
+func (s *PostgresStore) invalidateCatalogCache() {
+	s.catMu.Lock()
+	s.cat = nil
+	s.catMu.Unlock()
+}
+
+func (s *PostgresStore) loadCatalog(ctx context.Context) (*catalogSnapshot, error) {
+	now := s.now()
+	s.catMu.RLock()
+	if s.cat != nil && now.Sub(s.cat.loadedAt) < catalogCacheTTL {
+		snap := s.cat
+		s.catMu.RUnlock()
+		return snap, nil
+	}
+	s.catMu.RUnlock()
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, name, city, cuisine, untrusted_description, description_flagged,
+		       lat, lng, rating, open_hours, is_open, price_band
+		FROM restaurants
+		ORDER BY rating DESC, id ASC
+	`)
+	if err != nil {
+		return nil, platform.MapPGError(err)
+	}
+	var rests []domain.Restaurant
+	restByID := make(map[string]domain.Restaurant)
+	rids := make([]string, 0)
+	for rows.Next() {
+		var r domain.Restaurant
+		if err := rows.Scan(&r.ID, &r.Name, &r.City, &r.Cuisine, &r.UntrustedDescription, &r.DescriptionFlagged,
+			&r.Lat, &r.Lng, &r.Rating, &r.OpenHours, &r.IsOpen, &r.PriceBand); err != nil {
+			rows.Close()
+			return nil, platform.MapPGError(err)
+		}
+		rests = append(rests, r)
+		restByID[r.ID] = r
+		rids = append(rids, r.ID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, platform.MapPGError(err)
+	}
+
+	dishesByR := make(map[string][]domain.Dish)
+	if len(rids) > 0 {
+		dishesByR, err = s.loadDishesByRestaurants(ctx, rids)
+		if err != nil {
+			return nil, err
+		}
+	}
+	snap := &catalogSnapshot{
+		restaurants: rests,
+		restByID:    restByID,
+		dishesByR:   dishesByR,
+		loadedAt:    now,
+	}
+	s.catMu.Lock()
+	s.cat = snap
+	s.catMu.Unlock()
+	return snap, nil
 }
 
 // Compile-time check ensuring PostgresStore satisfies the 8-tool MCP Service interface.
@@ -82,6 +158,7 @@ func (s *PostgresStore) UpsertRestaurant(ctx context.Context, r domain.Restauran
 	if err != nil {
 		return platform.MapPGError(err)
 	}
+	s.invalidateCatalogCache()
 	return nil
 }
 
@@ -120,6 +197,7 @@ func (s *PostgresStore) UpsertDish(ctx context.Context, d domain.Dish) error {
 	if err != nil {
 		return platform.MapPGError(err)
 	}
+	s.invalidateCatalogCache()
 	return nil
 }
 
@@ -229,6 +307,7 @@ func (s *PostgresStore) UpsertRestaurantsBatch(ctx context.Context, items []doma
 			return platform.MapPGError(err)
 		}
 	}
+	s.invalidateCatalogCache()
 	return nil
 }
 
@@ -281,6 +360,7 @@ func (s *PostgresStore) UpsertDishesBatch(ctx context.Context, items []domain.Di
 			return platform.MapPGError(err)
 		}
 	}
+	s.invalidateCatalogCache()
 	return nil
 }
 
@@ -401,46 +481,30 @@ func (s *PostgresStore) SearchRestaurants(ctx context.Context, p auth.Principal,
 	cuisineFilter := strings.ToLower(strings.TrimSpace(in.Cuisine))
 	q := strings.ToLower(strings.TrimSpace(in.Query))
 
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, city, cuisine, untrusted_description, description_flagged,
-		       lat, lng, rating, open_hours, is_open, price_band
-		FROM restaurants
-		WHERE ($1::boolean = FALSE OR is_open = TRUE)
-		  AND ($2 = '' OR LOWER(city) = $2)
-		  AND ($3 = '' OR LOWER(cuisine) LIKE '%' || $3 || '%')
-		  AND ($4::double precision IS NULL OR rating >= $4)
-		ORDER BY rating DESC, id ASC
-	`, openOnly, cityFilter, cuisineFilter, in.MinRating)
-	if err != nil {
-		return SearchRestaurantsOutput{}, platform.MapPGError(err)
-	}
-	var rests []domain.Restaurant
-	for rows.Next() {
-		var r domain.Restaurant
-		if err := rows.Scan(&r.ID, &r.Name, &r.City, &r.Cuisine, &r.UntrustedDescription, &r.DescriptionFlagged,
-			&r.Lat, &r.Lng, &r.Rating, &r.OpenHours, &r.IsOpen, &r.PriceBand); err != nil {
-			rows.Close()
-			return SearchRestaurantsOutput{}, platform.MapPGError(err)
-		}
-		rests = append(rests, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return SearchRestaurantsOutput{}, platform.MapPGError(err)
-	}
-
-	if len(rests) == 0 {
-		return SearchRestaurantsOutput{Restaurants: []RestaurantSummary{}, TotalReturned: 0}, nil
-	}
-
-	rids := make([]string, len(rests))
-	for i, r := range rests {
-		rids[i] = r.ID
-	}
-	dishesByR, err := s.loadDishesByRestaurants(ctx, rids)
+	snap, err := s.loadCatalog(ctx)
 	if err != nil {
 		return SearchRestaurantsOutput{}, err
 	}
+	var rests []domain.Restaurant
+	for _, r := range snap.restaurants {
+		if openOnly && !r.IsOpen {
+			continue
+		}
+		if cityFilter != "" && strings.ToLower(r.City) != cityFilter {
+			continue
+		}
+		if cuisineFilter != "" && !strings.Contains(strings.ToLower(r.Cuisine), cuisineFilter) {
+			continue
+		}
+		if in.MinRating != nil && r.Rating < *in.MinRating {
+			continue
+		}
+		rests = append(rests, r)
+	}
+	if len(rests) == 0 {
+		return SearchRestaurantsOutput{Restaurants: []RestaurantSummary{}, TotalReturned: 0}, nil
+	}
+	dishesByR := snap.dishesByR
 
 	effectiveUser := user
 	if in.JainOnly != nil && *in.JainOnly {
@@ -529,14 +593,15 @@ func (s *PostgresStore) GetMenu(ctx context.Context, p auth.Principal, in GetMen
 	if err != nil {
 		return GetMenuOutput{}, err
 	}
-	r, err := s.GetRestaurant(ctx, in.RestaurantID)
+	snap, err := s.loadCatalog(ctx)
 	if err != nil {
 		return GetMenuOutput{}, err
 	}
-	dishesByR, err := s.loadDishesByRestaurants(ctx, []string{r.ID})
-	if err != nil {
-		return GetMenuOutput{}, err
+	r, ok := snap.restByID[in.RestaurantID]
+	if !ok {
+		return GetMenuOutput{}, domain.NewError(domain.ErrNotFound, "restaurant not found")
 	}
+	dishesByR := snap.dishesByR
 
 	outDishes := make([]MenuDish, 0, len(dishesByR[r.ID]))
 	hiddenCount := 0

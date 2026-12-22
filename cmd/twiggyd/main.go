@@ -31,7 +31,7 @@ type serverDeps struct {
 	api       resolver.CommerceAPI
 	approvals *approval.Service
 	engine    *commerce.Engine
-	sessions  *agent.MemorySessionStore
+	sessions  agent.SessionStore
 	handler   http.Handler
 	dbBacked  bool
 	closeDB   func()
@@ -56,7 +56,7 @@ func buildServerWithProvider(cfg platform.Config, logger *slog.Logger, provider 
 }
 
 func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider agent.Provider) (*serverDeps, error) {
-	sessions := agent.NewMemorySessionStore()
+	sessions := agent.SessionStore(agent.NewMemorySessionStore())
 
 	if provider == nil && os.Getenv("GEMINI_API_KEY") != "" && os.Getenv("GEMINI_MODEL") != "" {
 		if gp, err := agent.NewGeminiProviderFromEnv(); err == nil {
@@ -102,6 +102,7 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 		commerceAPI = pgStore
 		gqlAuth = resolver.PostgresAuthAdapter{Store: pgAuth}
 		evalHandler = auth.EvalTokenHandlerPG(pgAuth, evalCfg)
+		sessions = agent.NewPostgresSessionStore(pool)
 		dbPing = pool.Ping
 		closeDB = pool.Close
 		dbBacked = true
@@ -243,7 +244,7 @@ func main() {
 		Handler:           deps.handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      0, // SSE streams (/agent/stream) require no fixed server write deadline; per-turn context bounds execution.
+		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
