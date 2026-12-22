@@ -119,4 +119,17 @@ describe('chatStream SSE parser (ADR 0002)', () => {
     await ctrl.handleAppStateChange('active');
     assert.equal(resyncCount, 1);
   });
+
+  it('parses inline order_tracking SSE frames', () => {
+    const raw =
+      'event: order_tracking\n' +
+      'data: {"order_id":"ord_123","status":"PREPARING","eta_minutes":24,"cancellable":true}\n\n';
+    const parser = new SSEParser();
+    const events = [...parser.push(new TextEncoder().encode(raw)), ...parser.flush()];
+    assert.equal(events.length, 1);
+    assert.equal(events[0]?.type, 'order_tracking');
+    assert.equal(events[0]?.data.order_id, 'ord_123');
+    assert.equal(events[0]?.data.status, 'PREPARING');
+    assert.equal(events[0]?.data.cancellable, true);
+  });
 });
