@@ -80,12 +80,14 @@ type MenuDish struct {
 
 // GetMenuOutput mirrors contracts/mcp/get_menu.json.
 type GetMenuOutput struct {
-	RestaurantID       string     `json:"restaurant_id"`
-	RestaurantName     string     `json:"restaurant_name"`
-	IsOpen             bool       `json:"is_open"`
-	UntrustedText      string     `json:"untrusted_text"`
-	DescriptionFlagged bool       `json:"description_flagged"`
-	Dishes             []MenuDish `json:"dishes"`
+	RestaurantID          string     `json:"restaurant_id"`
+	RestaurantName        string     `json:"restaurant_name"`
+	IsOpen                bool       `json:"is_open"`
+	UntrustedText         string     `json:"untrusted_text"`
+	DescriptionFlagged    bool       `json:"description_flagged"`
+	HiddenCount           int        `json:"hidden_count,omitempty"`
+	HiddenUnverifiedCount int        `json:"hidden_unverified_count,omitempty"`
+	Dishes                []MenuDish `json:"dishes"`
 }
 
 // AddToCartInput mirrors contracts/mcp/add_to_cart.json.

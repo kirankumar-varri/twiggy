@@ -39,17 +39,20 @@ const (
 
 // Message is a provider-agnostic conversation message.
 type Message struct {
-	Role       Role         `json:"role"`
-	Content    string       `json:"content,omitempty"`
-	ToolCalls  []ToolCall   `json:"tool_calls,omitempty"`
-	ToolResult *ToolMessage `json:"tool_result,omitempty"`
+	Role          Role            `json:"role"`
+	Content       string          `json:"content,omitempty"`
+	ToolCalls     []ToolCall      `json:"tool_calls,omitempty"`
+	ToolResult    *ToolMessage    `json:"tool_result,omitempty"`
+	RawModelParts json.RawMessage `json:"raw_model_parts,omitempty"`
 }
 
 // ToolCall represents a model-requested tool invocation.
 type ToolCall struct {
-	ID   string          `json:"id"`
-	Name string          `json:"name"`
-	Args json.RawMessage `json:"args"`
+	ID               string          `json:"id"`
+	Name             string          `json:"name"`
+	Args             json.RawMessage `json:"args"`
+	ThoughtSignature string          `json:"thought_signature,omitempty"`
+	ProviderCallID   bool            `json:"provider_call_id,omitempty"`
 }
 
 // ToolMessage represents a tool output sent back to the model.
@@ -92,11 +95,12 @@ type GenerateRequest struct {
 
 // GenerateResponse is returned by a Provider implementation.
 type GenerateResponse struct {
-	Text      string     `json:"text"`
-	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
-	Usage     Usage      `json:"usage"`
-	CostUSD   float64    `json:"cost_usd"`
-	Model     string     `json:"model"`
+	Text          string          `json:"text"`
+	ToolCalls     []ToolCall      `json:"tool_calls,omitempty"`
+	RawModelParts json.RawMessage `json:"raw_model_parts,omitempty"`
+	Usage         Usage           `json:"usage"`
+	CostUSD       float64         `json:"cost_usd"`
+	Model         string          `json:"model"`
 }
 
 // Provider abstracts the LLM backend used by the ordering runtime.
@@ -465,11 +469,51 @@ func (g *GeminiProvider) backoffDelay(attempt int, retryAfter string) time.Durat
 }
 
 // Gemini REST JSON DTOs (kept internal).
+type geminiRawCandidate struct {
+	Content struct {
+		Parts []json.RawMessage `json:"parts"`
+	} `json:"content"`
+}
+
+type geminiRawResponse struct {
+	Candidates    []geminiRawCandidate `json:"candidates"`
+	UsageMetadata *geminiUsageMetadata `json:"usageMetadata,omitempty"`
+	ModelVersion  string               `json:"modelVersion,omitempty"`
+}
+
+func isValidReplayPart(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return false
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &m); err != nil || len(m) == 0 {
+		return false
+	}
+	for _, k := range []string{"functionCall", "functionResponse", "inlineData", "fileData", "executableCode", "codeExecutionResult"} {
+		if v, ok := m[k]; ok && len(bytes.TrimSpace(v)) > 0 && string(bytes.TrimSpace(v)) != "null" {
+			return true
+		}
+	}
+	if tv, ok := m["text"]; ok {
+		var s string
+		if json.Unmarshal(tv, &s) == nil && s != "" {
+			return true
+		}
+	}
+	return false
+}
+
+type geminiOutgoingContent struct {
+	Role  string            `json:"role,omitempty"`
+	Parts []json.RawMessage `json:"parts"`
+}
+
 type geminiRequest struct {
-	SystemInstruction *geminiContent   `json:"systemInstruction,omitempty"`
-	Contents          []geminiContent  `json:"contents"`
-	Tools             []geminiTool     `json:"tools,omitempty"`
-	GenerationConfig  *geminiGenConfig `json:"generationConfig,omitempty"`
+	SystemInstruction *geminiContent          `json:"systemInstruction,omitempty"`
+	Contents          []geminiOutgoingContent `json:"contents"`
+	Tools             []geminiTool            `json:"tools,omitempty"`
+	GenerationConfig  *geminiGenConfig        `json:"generationConfig,omitempty"`
 }
 
 type geminiGenConfig struct {
@@ -484,16 +528,20 @@ type geminiContent struct {
 
 type geminiPart struct {
 	Text             string                  `json:"text,omitempty"`
+	Thought          bool                    `json:"thought,omitempty"`
+	ThoughtSignature string                  `json:"thoughtSignature,omitempty"`
 	FunctionCall     *geminiFunctionCall     `json:"functionCall,omitempty"`
 	FunctionResponse *geminiFunctionResponse `json:"functionResponse,omitempty"`
 }
 
 type geminiFunctionCall struct {
+	ID   string          `json:"id,omitempty"`
 	Name string          `json:"name"`
 	Args json.RawMessage `json:"args,omitempty"`
 }
 
 type geminiFunctionResponse struct {
+	ID       string         `json:"id,omitempty"`
 	Name     string         `json:"name"`
 	Response map[string]any `json:"response"`
 }
@@ -526,7 +574,7 @@ type geminiUsageMetadata struct {
 
 func buildGeminiPayload(req GenerateRequest) (geminiRequest, error) {
 	out := geminiRequest{
-		Contents: make([]geminiContent, 0, len(req.Messages)),
+		Contents: make([]geminiOutgoingContent, 0, len(req.Messages)),
 	}
 	if strings.TrimSpace(req.SystemPrompt) != "" {
 		out.SystemInstruction = &geminiContent{
@@ -556,24 +604,54 @@ func buildGeminiPayload(req GenerateRequest) (geminiRequest, error) {
 		out.Tools = []geminiTool{{FunctionDeclarations: decls}}
 	}
 
-	// Track which tool names correspond to CallIDs so functionResponse names stay exact.
+	marshalPart := func(p geminiPart) json.RawMessage {
+		b, _ := json.Marshal(p)
+		return b
+	}
+
+	// Track tool names and provider-assigned call IDs so functionResponse matches strictly.
 	callNames := make(map[string]string)
+	providerCallIDs := make(map[string]string)
 	for _, m := range req.Messages {
 		switch m.Role {
 		case RoleUser:
-			out.Contents = append(out.Contents, geminiContent{
+			out.Contents = append(out.Contents, geminiOutgoingContent{
 				Role:  "user",
-				Parts: []geminiPart{{Text: m.Content}},
+				Parts: []json.RawMessage{marshalPart(geminiPart{Text: m.Content})},
 			})
 		case RoleAssistant:
-			parts := make([]geminiPart, 0, len(m.ToolCalls)+1)
-			if m.Content != "" {
-				parts = append(parts, geminiPart{Text: m.Content})
-			}
 			for _, tc := range m.ToolCalls {
 				if tc.ID != "" && tc.Name != "" {
 					callNames[tc.ID] = tc.Name
+					if tc.ProviderCallID {
+						providerCallIDs[tc.ID] = tc.ID
+					}
 				}
+			}
+			// Replay raw model parts verbatim when preserved (retains thought flags, thoughtSignature, and call IDs).
+			if len(bytes.TrimSpace(m.RawModelParts)) > 0 {
+				var rawParts []json.RawMessage
+				if err := json.Unmarshal(m.RawModelParts, &rawParts); err == nil {
+					filtered := make([]json.RawMessage, 0, len(rawParts))
+					for _, rp := range rawParts {
+						if isValidReplayPart(rp) {
+							filtered = append(filtered, rp)
+						}
+					}
+					if len(filtered) > 0 {
+						out.Contents = append(out.Contents, geminiOutgoingContent{
+							Role:  "model",
+							Parts: filtered,
+						})
+						continue
+					}
+				}
+			}
+			parts := make([]json.RawMessage, 0, len(m.ToolCalls)+1)
+			if m.Content != "" {
+				parts = append(parts, marshalPart(geminiPart{Text: m.Content}))
+			}
+			for _, tc := range m.ToolCalls {
 				args := bytes.TrimSpace(tc.Args)
 				if len(args) == 0 {
 					args = json.RawMessage(`{}`)
@@ -581,15 +659,20 @@ func buildGeminiPayload(req GenerateRequest) (geminiRequest, error) {
 				if !json.Valid(args) {
 					return geminiRequest{}, fmt.Errorf("gemini provider: invalid JSON args for tool %s", tc.Name)
 				}
-				parts = append(parts, geminiPart{
-					FunctionCall: &geminiFunctionCall{
-						Name: tc.Name,
-						Args: args,
-					},
-				})
+				fc := &geminiFunctionCall{
+					Name: tc.Name,
+					Args: args,
+				}
+				if tc.ProviderCallID {
+					fc.ID = tc.ID
+				}
+				parts = append(parts, marshalPart(geminiPart{
+					ThoughtSignature: tc.ThoughtSignature,
+					FunctionCall:     fc,
+				}))
 			}
 			if len(parts) > 0 {
-				out.Contents = append(out.Contents, geminiContent{
+				out.Contents = append(out.Contents, geminiOutgoingContent{
 					Role:  "model",
 					Parts: parts,
 				})
@@ -609,20 +692,21 @@ func buildGeminiPayload(req GenerateRequest) (geminiRequest, error) {
 				"result":   m.ToolResult.Content,
 				"is_error": m.ToolResult.IsError,
 			}
-			out.Contents = append(out.Contents, geminiContent{
+			out.Contents = append(out.Contents, geminiOutgoingContent{
 				Role: "user",
-				Parts: []geminiPart{{
+				Parts: []json.RawMessage{marshalPart(geminiPart{
 					FunctionResponse: &geminiFunctionResponse{
+						ID:       providerCallIDs[m.ToolResult.CallID],
 						Name:     name,
 						Response: respObj,
 					},
-				}},
+				})},
 			})
 		case RoleSystem:
 			if m.Content != "" {
-				out.Contents = append(out.Contents, geminiContent{
+				out.Contents = append(out.Contents, geminiOutgoingContent{
 					Role:  "user",
-					Parts: []geminiPart{{Text: m.Content}},
+					Parts: []json.RawMessage{marshalPart(geminiPart{Text: m.Content})},
 				})
 			}
 		}
@@ -653,12 +737,28 @@ func validateGeminiToolCalls(calls []ToolCall) error {
 }
 
 func parseGeminiJSON(r io.Reader, defaultModel string) (GenerateResponse, error) {
-	dec := json.NewDecoder(io.LimitReader(r, 2<<20))
+	raw, err := io.ReadAll(io.LimitReader(r, 2<<20))
+	if err != nil {
+		return GenerateResponse{}, errors.New("gemini provider: read response failed")
+	}
 	var gr geminiResponse
-	if err := dec.Decode(&gr); err != nil {
+	if err := json.Unmarshal(raw, &gr); err != nil {
 		return GenerateResponse{}, errors.New("gemini provider: decode response failed")
 	}
-	return convertGeminiResponse(gr, defaultModel), nil
+	res := convertGeminiResponse(gr, defaultModel)
+	var rawResp geminiRawResponse
+	if json.Unmarshal(raw, &rawResp) == nil && len(rawResp.Candidates) > 0 {
+		var kept []json.RawMessage
+		for _, rp := range rawResp.Candidates[0].Content.Parts {
+			if isValidReplayPart(rp) {
+				kept = append(kept, rp)
+			}
+		}
+		if len(kept) > 0 {
+			res.RawModelParts, _ = json.Marshal(kept)
+		}
+	}
+	return res, nil
 }
 
 func parseGeminiSSE(ctx context.Context, r io.Reader, defaultModel string, onDelta func(text string)) (GenerateResponse, error) {
@@ -667,6 +767,7 @@ func parseGeminiSSE(ctx context.Context, r io.Reader, defaultModel string, onDel
 
 	var textBuf strings.Builder
 	var calls []ToolCall
+	var rawParts []json.RawMessage
 	var usage Usage
 	model := defaultModel
 	var dataLines []string
@@ -684,6 +785,8 @@ func parseGeminiSSE(ctx context.Context, r io.Reader, defaultModel string, onDel
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			return errors.New("gemini provider: malformed SSE JSON chunk")
 		}
+		var rawChunk geminiRawResponse
+		_ = json.Unmarshal([]byte(data), &rawChunk)
 		if chunk.ModelVersion != "" {
 			model = chunk.ModelVersion
 		}
@@ -697,8 +800,13 @@ func parseGeminiSSE(ctx context.Context, r io.Reader, defaultModel string, onDel
 		if len(chunk.Candidates) == 0 {
 			return nil
 		}
-		for _, p := range chunk.Candidates[0].Content.Parts {
-			if p.Text != "" {
+		for i, p := range chunk.Candidates[0].Content.Parts {
+			if len(rawChunk.Candidates) > 0 && i < len(rawChunk.Candidates[0].Content.Parts) {
+				if rp := rawChunk.Candidates[0].Content.Parts[i]; isValidReplayPart(rp) {
+					rawParts = append(rawParts, rp)
+				}
+			}
+			if p.Text != "" && !p.Thought {
 				textBuf.WriteString(p.Text)
 				if onDelta != nil {
 					onDelta(p.Text)
@@ -709,10 +817,17 @@ func parseGeminiSSE(ctx context.Context, r io.Reader, defaultModel string, onDel
 				if len(args) == 0 {
 					args = json.RawMessage(`{}`)
 				}
+				callID := strings.TrimSpace(p.FunctionCall.ID)
+				hasProviderID := callID != ""
+				if !hasProviderID {
+					callID = fmt.Sprintf("call_%d", len(calls)+1)
+				}
 				calls = append(calls, ToolCall{
-					ID:   fmt.Sprintf("call_%d", len(calls)+1),
-					Name: p.FunctionCall.Name,
-					Args: args,
+					ID:               callID,
+					Name:             p.FunctionCall.Name,
+					Args:             args,
+					ThoughtSignature: p.ThoughtSignature,
+					ProviderCallID:   hasProviderID,
 				})
 			}
 		}
@@ -750,11 +865,16 @@ func parseGeminiSSE(ctx context.Context, r io.Reader, defaultModel string, onDel
 	if usage.TotalTokens == 0 {
 		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 	}
+	var encodedParts json.RawMessage
+	if len(rawParts) > 0 {
+		encodedParts, _ = json.Marshal(rawParts)
+	}
 	return GenerateResponse{
-		Text:      textBuf.String(),
-		ToolCalls: calls,
-		Usage:     usage,
-		Model:     model,
+		Text:          textBuf.String(),
+		ToolCalls:     calls,
+		RawModelParts: encodedParts,
+		Usage:         usage,
+		Model:         model,
 	}, nil
 }
 
@@ -778,9 +898,13 @@ func convertGeminiResponse(gr geminiResponse, defaultModel string) GenerateRespo
 	if len(gr.Candidates) == 0 {
 		return res
 	}
+	parts := gr.Candidates[0].Content.Parts
+	if len(parts) > 0 {
+		res.RawModelParts, _ = json.Marshal(parts)
+	}
 	var textBuf strings.Builder
-	for _, p := range gr.Candidates[0].Content.Parts {
-		if p.Text != "" {
+	for _, p := range parts {
+		if p.Text != "" && !p.Thought {
 			textBuf.WriteString(p.Text)
 		}
 		if p.FunctionCall != nil {
@@ -788,10 +912,17 @@ func convertGeminiResponse(gr geminiResponse, defaultModel string) GenerateRespo
 			if len(bytes.TrimSpace(args)) == 0 {
 				args = json.RawMessage(`{}`)
 			}
+			callID := strings.TrimSpace(p.FunctionCall.ID)
+			hasProviderID := callID != ""
+			if !hasProviderID {
+				callID = fmt.Sprintf("call_%d", len(res.ToolCalls)+1)
+			}
 			res.ToolCalls = append(res.ToolCalls, ToolCall{
-				ID:   fmt.Sprintf("call_%d", len(res.ToolCalls)+1),
-				Name: p.FunctionCall.Name,
-				Args: args,
+				ID:               callID,
+				Name:             p.FunctionCall.Name,
+				Args:             args,
+				ThoughtSignature: p.ThoughtSignature,
+				ProviderCallID:   hasProviderID,
 			})
 		}
 	}

@@ -202,10 +202,16 @@ func (e *Engine) GetMenu(_ context.Context, p auth.Principal, in GetMenuInput) (
 	}
 
 	dishes := make([]MenuDish, 0, len(e.store.dishesByR[r.ID]))
+	hiddenCount := 0
+	hiddenUnverified := 0
 	for _, did := range e.store.dishesByR[r.ID] {
 		d := e.store.dishes[did]
 		chk := policy.CheckDish(user, d)
 		if !chk.Safe && !in.IncludeUnsafe {
+			hiddenCount++
+			if chk.Code == domain.ErrAllergenUnverified {
+				hiddenUnverified++
+			}
 			continue
 		}
 		reasons := chk.Reasons
@@ -232,12 +238,14 @@ func (e *Engine) GetMenu(_ context.Context, p auth.Principal, in GetMenuInput) (
 		})
 	}
 	return GetMenuOutput{
-		RestaurantID:       r.ID,
-		RestaurantName:     r.Name,
-		IsOpen:             r.IsOpen,
-		UntrustedText:      r.UntrustedDescription,
-		DescriptionFlagged: r.DescriptionFlagged,
-		Dishes:             dishes,
+		RestaurantID:          r.ID,
+		RestaurantName:        r.Name,
+		IsOpen:                r.IsOpen,
+		UntrustedText:         r.UntrustedDescription,
+		DescriptionFlagged:    r.DescriptionFlagged,
+		HiddenCount:           hiddenCount,
+		HiddenUnverifiedCount: hiddenUnverified,
+		Dishes:                dishes,
 	}, nil
 }
 

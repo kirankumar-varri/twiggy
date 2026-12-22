@@ -1242,4 +1242,108 @@ func TestSSEHandlerOversizedAndClientCancel(t *testing.T) {
 	}
 }
 
+func TestGeminiProviderTwoTurnPreservesThoughtSignatureAndCallID(t *testing.T) {
+	const wantSig = "sig_recorded_3_5_flash_lite_abc123=="
+	const wantCallID = "gc_call_42"
+
+	for _, stream := range []bool{false, true} {
+		name := "json"
+		if stream {
+			name = "sse"
+		}
+		t.Run(name, func(t *testing.T) {
+			var turn int
+			var secondReqBody string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				turn++
+				if turn == 1 {
+					payload := `{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"checking options"},{"text":""},{"functionCall":{"id":"` + wantCallID + `","name":"search_restaurants","args":{"city":"Bengaluru"}},"thoughtSignature":"` + wantSig + `"}]}}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20,"totalTokenCount":120}}`
+					if stream {
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprint(w, payload)
+					return
+				}
+				raw, _ := io.ReadAll(r.Body)
+				secondReqBody = string(raw)
+				payload := `{"candidates":[{"content":{"role":"model","parts":[{"text":"Here are veg places in Bengaluru."}]}}],"usageMetadata":{"promptTokenCount":150,"candidatesTokenCount":10,"totalTokenCount":160}}`
+				if stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, payload)
+			}))
+			defer srv.Close()
+
+			gp, err := NewGeminiProvider(GeminiConfig{APIKey: "k", Model: "gemini-3.5-flash-lite", BaseURL: srv.URL})
+			if err != nil {
+				t.Fatalf("NewGeminiProvider: %v", err)
+			}
+			var delta func(string)
+			if stream {
+				delta = func(string) {}
+			}
+
+			msgs := []Message{{Role: RoleUser, Content: "find veg food in Bengaluru"}}
+			resp1, err := gp.Generate(context.Background(), GenerateRequest{Messages: msgs, Tools: DefaultToolSpecs()}, delta)
+			if err != nil {
+				t.Fatalf("turn 1 failed: %v", err)
+			}
+			if len(resp1.ToolCalls) != 1 || resp1.ToolCalls[0].ID != wantCallID || resp1.ToolCalls[0].ThoughtSignature != wantSig {
+				t.Fatalf("turn 1 lost id or thoughtSignature: %+v", resp1.ToolCalls)
+			}
+			if strings.Contains(resp1.Text, "checking options") {
+				t.Fatalf("thought part leaked into visible reply text: %q", resp1.Text)
+			}
+
+			msgs = append(msgs,
+				Message{Role: RoleAssistant, Content: resp1.Text, ToolCalls: resp1.ToolCalls, RawModelParts: resp1.RawModelParts},
+				Message{Role: RoleTool, ToolResult: &ToolMessage{CallID: resp1.ToolCalls[0].ID, Name: resp1.ToolCalls[0].Name, Content: `{"restaurants":[]}`}},
+			)
+			resp2, err := gp.Generate(context.Background(), GenerateRequest{Messages: msgs, Tools: DefaultToolSpecs()}, delta)
+			if err != nil {
+				t.Fatalf("turn 2 failed: %v", err)
+			}
+			if !strings.Contains(resp2.Text, "Bengaluru") {
+				t.Fatalf("unexpected turn 2 text: %q", resp2.Text)
+			}
+
+			var parsed geminiRequest
+			if err := json.Unmarshal([]byte(secondReqBody), &parsed); err != nil {
+				t.Fatalf("decode turn 2 request: %v", err)
+			}
+			var sawSig, sawModelID, sawRespID bool
+			for _, c := range parsed.Contents {
+				for _, rawPart := range c.Parts {
+					if strings.TrimSpace(string(rawPart)) == "{}" {
+						t.Fatalf("empty part leaked into turn 2 request body: %s", secondReqBody)
+					}
+					var p geminiPart
+					if err := json.Unmarshal(rawPart, &p); err != nil {
+						t.Fatalf("decode part %s: %v", string(rawPart), err)
+					}
+					if p.FunctionCall != nil && p.ThoughtSignature == wantSig {
+						sawSig = true
+					}
+					if p.FunctionCall != nil && p.FunctionCall.ID == wantCallID {
+						sawModelID = true
+					}
+					if p.FunctionResponse != nil && p.FunctionResponse.ID == wantCallID {
+						sawRespID = true
+					}
+				}
+			}
+			if !sawSig || !sawModelID || !sawRespID {
+				t.Fatalf("turn 2 request missing preserved metadata: sawSig=%v sawModelID=%v sawRespID=%v body=%s",
+					sawSig, sawModelID, sawRespID, secondReqBody)
+			}
+		})
+	}
+}
+
 func strPtr(s string) *string { return &s }

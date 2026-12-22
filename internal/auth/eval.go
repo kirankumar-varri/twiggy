@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -31,8 +32,21 @@ type evalTokenResponse struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-// EvalTokenHandler returns the HTTP handler for POST /api/eval/token.
+type evalCreatorFunc func(ctx context.Context, profile domain.User, ttl time.Duration, maxActive int) (domain.User, string, time.Time, error)
+
+// EvalTokenHandler returns the HTTP handler for POST /api/eval/token backed by MemoryStore.
 func EvalTokenHandler(store *MemoryStore, cfg EvalTokenConfig) http.HandlerFunc {
+	return newEvalTokenHandler(func(_ context.Context, profile domain.User, ttl time.Duration, maxActive int) (domain.User, string, time.Time, error) {
+		return store.CreateEvalPrincipal(profile, ttl, maxActive)
+	}, cfg)
+}
+
+// EvalTokenHandlerPG returns the HTTP handler for POST /api/eval/token backed by PostgresStore.
+func EvalTokenHandlerPG(store *PostgresStore, cfg EvalTokenConfig) http.HandlerFunc {
+	return newEvalTokenHandler(store.CreateEvalPrincipal, cfg)
+}
+
+func newEvalTokenHandler(create evalCreatorFunc, cfg EvalTokenConfig) http.HandlerFunc {
 	if cfg.TokenTTL <= 0 {
 		cfg.TokenTTL = 30 * time.Minute
 	}
@@ -94,7 +108,7 @@ func EvalTokenHandler(store *MemoryStore, cfg EvalTokenConfig) http.HandlerFunc 
 			budgetPaise = &bp
 		}
 
-		user, rawToken, exp, err := store.CreateEvalPrincipal(domain.User{
+		user, rawToken, exp, err := create(r.Context(), domain.User{
 			Diet:         diet,
 			Allergens:    req.Allergens,
 			City:         req.City,

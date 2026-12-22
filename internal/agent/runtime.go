@@ -273,11 +273,12 @@ func (r *Runtime) RunTurn(ctx context.Context, req TurnRequest, emit func(Event)
 			break
 		}
 
-		// Record assistant tool-call turn in ephemeral loop context.
+		// Record assistant tool-call turn in ephemeral loop context (preserves raw thoughtSignature/call IDs).
 		modelMessages = append(modelMessages, Message{
-			Role:      RoleAssistant,
-			Content:   resp.Text,
-			ToolCalls: resp.ToolCalls,
+			Role:          RoleAssistant,
+			Content:       resp.Text,
+			ToolCalls:     resp.ToolCalls,
+			RawModelParts: resp.RawModelParts,
 		})
 
 		var loopBroken bool

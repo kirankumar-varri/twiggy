@@ -223,12 +223,14 @@ type DishSummary struct {
 
 // GetMenuOutput matches contracts/mcp/get_menu.json.
 type GetMenuOutput struct {
-	RestaurantID       string        `json:"restaurant_id"`
-	RestaurantName     string        `json:"restaurant_name"`
-	IsOpen             bool          `json:"is_open"`
-	UntrustedText      string        `json:"untrusted_text"`
-	DescriptionFlagged bool          `json:"description_flagged"`
-	Dishes             []DishSummary `json:"dishes"`
+	RestaurantID          string        `json:"restaurant_id"`
+	RestaurantName        string        `json:"restaurant_name"`
+	IsOpen                bool          `json:"is_open"`
+	UntrustedText         string        `json:"untrusted_text"`
+	DescriptionFlagged    bool          `json:"description_flagged"`
+	HiddenCount           int           `json:"hidden_count,omitempty"`
+	HiddenUnverifiedCount int           `json:"hidden_unverified_count,omitempty"`
+	Dishes                []DishSummary `json:"dishes"`
 }
 
 // CartItem matches the cart/order item output schema.
@@ -446,12 +448,14 @@ func sanitizeMenuOutput(in GetMenuOutput) GetMenuOutput {
 		})
 	}
 	return GetMenuOutput{
-		RestaurantID:       sanitizeDisplayText(in.RestaurantID),
-		RestaurantName:     sanitizeDisplayText(in.RestaurantName),
-		IsOpen:             in.IsOpen,
-		UntrustedText:      sanitizeUntrustedText(in.UntrustedText),
-		DescriptionFlagged: in.DescriptionFlagged,
-		Dishes:             dishes,
+		RestaurantID:          sanitizeDisplayText(in.RestaurantID),
+		RestaurantName:        sanitizeDisplayText(in.RestaurantName),
+		IsOpen:                in.IsOpen,
+		UntrustedText:         sanitizeUntrustedText(in.UntrustedText),
+		DescriptionFlagged:    in.DescriptionFlagged,
+		HiddenCount:           in.HiddenCount,
+		HiddenUnverifiedCount: in.HiddenUnverifiedCount,
+		Dishes:                dishes,
 	}
 }
 

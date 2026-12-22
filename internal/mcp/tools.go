@@ -771,8 +771,16 @@ func handleGetMenu(ctx context.Context, svc CommerceService, p Principal, raw js
 	if clean.DescriptionFlagged {
 		flagNote = " [untrusted text flagged]"
 	}
-	summary := fmt.Sprintf("%s (%s) is %s.%s Returned %d dish(es) (%d safe).",
-		clean.RestaurantName, clean.RestaurantID, status, flagNote, len(clean.Dishes), safeCount)
+	hiddenNote := ""
+	if clean.HiddenCount > 0 {
+		if clean.HiddenUnverifiedCount > 0 {
+			hiddenNote = fmt.Sprintf(" %d dish(es) hidden (%d allergen info unverified).", clean.HiddenCount, clean.HiddenUnverifiedCount)
+		} else {
+			hiddenNote = fmt.Sprintf(" %d dish(es) hidden by profile diet/allergen filters.", clean.HiddenCount)
+		}
+	}
+	summary := fmt.Sprintf("%s (%s) is %s.%s Returned %d dish(es) (%d safe).%s",
+		clean.RestaurantName, clean.RestaurantID, status, flagNote, len(clean.Dishes), safeCount, hiddenNote)
 	return clean, summary, nil
 }
 

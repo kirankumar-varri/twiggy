@@ -27,26 +27,35 @@ type serverDeps struct {
 	cfg       platform.Config
 	logger    *slog.Logger
 	store     *commerce.MemoryStore
-	authStore *auth.MemoryStore
+	authStore auth.Authenticator
+	api       resolver.CommerceAPI
 	approvals *approval.Service
 	engine    *commerce.Engine
 	sessions  *agent.MemorySessionStore
 	handler   http.Handler
+	dbBacked  bool
 	closeDB   func()
 }
 
 func buildServer(cfg platform.Config, logger *slog.Logger) *serverDeps {
-	return buildServerWithProvider(cfg, logger, nil)
+	deps, err := buildServerWithProviderE(cfg, logger, nil)
+	if err != nil {
+		logger.Error("server initialization failed", "error", err.Error())
+		os.Exit(1)
+	}
+	return deps
 }
 
 func buildServerWithProvider(cfg platform.Config, logger *slog.Logger, provider agent.Provider) *serverDeps {
-	store := commerce.NewMemoryStore()
-	authStore := auth.NewMemoryStore(auth.NewPasswordHasher(), store)
-	authStore.SetUserCreatedHook(func(u domain.User) {
-		store.UpsertUser(u)
-	})
-	approvals := approval.NewService(store)
-	engine := commerce.NewEngine(store, approvals, cfg.SimSpeed)
+	deps, err := buildServerWithProviderE(cfg, logger, provider)
+	if err != nil {
+		logger.Error("server initialization failed", "error", err.Error())
+		os.Exit(1)
+	}
+	return deps
+}
+
+func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider agent.Provider) (*serverDeps, error) {
 	sessions := agent.NewMemorySessionStore()
 
 	if provider == nil && os.Getenv("GEMINI_API_KEY") != "" && os.Getenv("GEMINI_MODEL") != "" {
@@ -57,21 +66,84 @@ func buildServerWithProvider(cfg platform.Config, logger *slog.Logger, provider 
 		}
 	}
 
-	// Load dataset opportunistically when present on disk (non-fatal for empty test runs).
-	ready, rCount, dCount, err := loadDatasetIfPresent(cfg.DataDir, store)
-	if err != nil {
-		logger.Warn("dataset preload failed", "error", err.Error())
-	} else if ready {
-		logger.Info("dataset preloaded", "restaurants", rCount, "dishes", dCount)
-	}
-
 	ipLimiter := httpx.NewRateLimiter(cfg.RateLimitPerMin, time.Minute)
 	evalLimiter := httpx.NewRateLimiter(cfg.EvalRateLimitPerMin, time.Minute)
+	evalCfg := auth.EvalTokenConfig{
+		Enabled:        cfg.EvalEnabled,
+		MaxActiveUsers: cfg.EvalMaxActiveUsers,
+		TokenTTL:       cfg.EvalTokenTTL,
+		AllowIP:        func(ip string) bool { return evalLimiter.Allow("eval:" + ip) },
+	}
 
-	mcpAdapter := mcpCommerceAdapter{engine: engine, store: store}
+	var (
+		memStore    *commerce.MemoryStore
+		memApprovs  *approval.Service
+		memEngine   *commerce.Engine
+		authBackend auth.Authenticator
+		commerceAPI resolver.CommerceAPI
+		gqlAuth     resolver.AuthAPI
+		evalHandler http.HandlerFunc
+		readyFn     func() bool
+		dbPing      func(context.Context) error
+		closeDB     func()
+		dbBacked    bool
+	)
+
+	if strings.TrimSpace(cfg.DatabaseURL) != "" {
+		pool, dbErr := platform.OpenDB(context.Background(), cfg.DatabaseURL)
+		if dbErr != nil {
+			return nil, dbErr
+		}
+		pgAuth := auth.NewPostgresStore(pool, auth.NewPasswordHasher())
+		pgApprovals := approval.NewPostgresService(pool)
+		pgStore := commerce.NewPostgresStore(pool, pgApprovals, cfg.SimSpeed)
+
+		authBackend = pgAuth
+		commerceAPI = pgStore
+		gqlAuth = resolver.PostgresAuthAdapter{Store: pgAuth}
+		evalHandler = auth.EvalTokenHandlerPG(pgAuth, evalCfg)
+		dbPing = pool.Ping
+		closeDB = pool.Close
+		dbBacked = true
+		readyFn = func() bool {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := pool.Ping(ctx); err != nil {
+				return false
+			}
+			n, err := pgStore.RestaurantCount(ctx)
+			return err == nil && n > 0
+		}
+		logger.Info("storage mode initialized", "backend", "postgres")
+	} else {
+		memStore = commerce.NewMemoryStore()
+		memAuth := auth.NewMemoryStore(auth.NewPasswordHasher(), memStore)
+		memAuth.SetUserCreatedHook(func(u domain.User) {
+			memStore.UpsertUser(u)
+		})
+		memApprovs = approval.NewService(memStore)
+		memEngine = commerce.NewEngine(memStore, memApprovs, cfg.SimSpeed)
+
+		// Load dataset opportunistically when present on disk (non-fatal for empty test runs).
+		ready, rCount, dCount, err := loadDatasetIfPresent(cfg.DataDir, memStore)
+		if err != nil {
+			logger.Warn("dataset preload failed", "error", err.Error())
+		} else if ready {
+			logger.Info("dataset preloaded", "restaurants", rCount, "dishes", dCount)
+		}
+
+		authBackend = memAuth
+		commerceAPI = memEngine
+		gqlAuth = resolver.MemoryAuthAdapter{Store: memAuth}
+		evalHandler = auth.EvalTokenHandler(memAuth, evalCfg)
+		readyFn = func() bool { return ready }
+		logger.Info("storage mode initialized", "backend", "memory")
+	}
+
+	mcpAdapter := mcpCommerceAdapter{api: commerceAPI}
 	mcpHandler := mcp.NewServer(
 		mcpAdapter,
-		mcp.WithAuthenticator(mcpAuthAdapter{store: authStore}),
+		mcp.WithAuthenticator(mcpAuthAdapter{auth: authBackend}),
 		mcp.WithResourceReader(mcpAdapter),
 		mcp.WithAllowedHosts(cfg.AllowedHosts),
 		mcp.WithAllowedOrigins(cfg.AllowedOrigins),
@@ -82,43 +154,25 @@ func buildServerWithProvider(cfg platform.Config, logger *slog.Logger, provider 
 	deps := &serverDeps{
 		cfg:       cfg,
 		logger:    logger,
-		store:     store,
-		authStore: authStore,
-		approvals: approvals,
-		engine:    engine,
+		store:     memStore,
+		authStore: authBackend,
+		api:       commerceAPI,
+		approvals: memApprovs,
+		engine:    memEngine,
 		sessions:  sessions,
+		dbBacked:  dbBacked,
+		closeDB:   closeDB,
 	}
-
-	var (
-		dbPing  func(context.Context) error
-		closeDB func()
-	)
-	if cfg.DatabaseURL != "" {
-		pool, dbErr := platform.OpenDB(context.Background(), cfg.DatabaseURL)
-		if dbErr != nil {
-			logger.Warn("database pool init failed for healthz", "error", dbErr.Error())
-			dbPing = func(context.Context) error { return dbErr }
-		} else {
-			dbPing = pool.Ping
-			closeDB = pool.Close
-		}
-	}
-	deps.closeDB = closeDB
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", healthzHandler(dbPing))
-	mux.HandleFunc("/readyz", httpx.Readyz(func() bool { return ready }))
-	mux.HandleFunc("/api/eval/token", auth.EvalTokenHandler(authStore, auth.EvalTokenConfig{
-		Enabled:        cfg.EvalEnabled,
-		MaxActiveUsers: cfg.EvalMaxActiveUsers,
-		TokenTTL:       cfg.EvalTokenTTL,
-		AllowIP:        func(ip string) bool { return evalLimiter.Allow("eval:" + ip) },
-	}))
+	mux.HandleFunc("/readyz", httpx.Readyz(readyFn))
+	mux.HandleFunc("/api/eval/token", evalHandler)
 	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/graphql", resolver.NewExecutableHandler(
-		engine,
-		resolver.MemoryAuthAdapter{Store: authStore},
-		authStore,
+		commerceAPI,
+		gqlAuth,
+		authBackend,
 		twiggygql.DefaultGuardConfig(),
 	))
 	mux.Handle("/agent/stream", httpx.Chain(
@@ -138,7 +192,7 @@ func buildServerWithProvider(cfg platform.Config, logger *slog.Logger, provider 
 			})
 		}),
 		httpx.OriginHostGuard(cfg.AllowedHosts, cfg.AllowedOrigins),
-		auth.BearerMiddleware(authStore),
+		auth.BearerMiddleware(authBackend),
 	)
 	mux.Handle("/api/me", protected)
 
@@ -153,7 +207,7 @@ func buildServerWithProvider(cfg platform.Config, logger *slog.Logger, provider 
 	)
 
 	deps.handler = handler
-	return deps
+	return deps, nil
 }
 
 func healthzHandler(ping func(context.Context) error) http.HandlerFunc {

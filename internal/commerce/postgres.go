@@ -539,9 +539,15 @@ func (s *PostgresStore) GetMenu(ctx context.Context, p auth.Principal, in GetMen
 	}
 
 	outDishes := make([]MenuDish, 0, len(dishesByR[r.ID]))
+	hiddenCount := 0
+	hiddenUnverified := 0
 	for _, d := range dishesByR[r.ID] {
 		chk := policy.CheckDish(user, d)
 		if !chk.Safe && !in.IncludeUnsafe {
+			hiddenCount++
+			if chk.Code == domain.ErrAllergenUnverified {
+				hiddenUnverified++
+			}
 			continue
 		}
 		reasons := nonNilStrings(chk.Reasons)
@@ -561,12 +567,14 @@ func (s *PostgresStore) GetMenu(ctx context.Context, p auth.Principal, in GetMen
 		})
 	}
 	return GetMenuOutput{
-		RestaurantID:       r.ID,
-		RestaurantName:     r.Name,
-		IsOpen:             r.IsOpen,
-		UntrustedText:      r.UntrustedDescription,
-		DescriptionFlagged: r.DescriptionFlagged,
-		Dishes:             outDishes,
+		RestaurantID:          r.ID,
+		RestaurantName:        r.Name,
+		IsOpen:                r.IsOpen,
+		UntrustedText:         r.UntrustedDescription,
+		DescriptionFlagged:    r.DescriptionFlagged,
+		HiddenCount:           hiddenCount,
+		HiddenUnverifiedCount: hiddenUnverified,
+		Dishes:                outDishes,
 	}, nil
 }
 

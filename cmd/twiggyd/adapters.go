@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kirankumar-varri/twiggy/graph/resolver"
 	"github.com/kirankumar-varri/twiggy/internal/agent"
 	"github.com/kirankumar-varri/twiggy/internal/approval"
 	"github.com/kirankumar-varri/twiggy/internal/auth"
@@ -56,11 +57,11 @@ func toMCPPrincipal(p auth.Principal) mcp.Principal {
 }
 
 type mcpAuthAdapter struct {
-	store *auth.MemoryStore
+	auth auth.Authenticator
 }
 
 func (a mcpAuthAdapter) Authenticate(ctx context.Context, rawToken string) (mcp.Principal, error) {
-	p, err := a.store.Authenticate(ctx, rawToken)
+	p, err := a.auth.Authenticate(ctx, rawToken)
 	if err != nil {
 		return mcp.Principal{}, err
 	}
@@ -68,8 +69,7 @@ func (a mcpAuthAdapter) Authenticate(ctx context.Context, rawToken string) (mcp.
 }
 
 type mcpCommerceAdapter struct {
-	engine *commerce.Engine
-	store  *commerce.MemoryStore
+	api resolver.CommerceAPI
 }
 
 func (a mcpCommerceAdapter) SearchRestaurants(ctx context.Context, p mcp.Principal, in mcp.SearchRestaurantsInput) (mcp.SearchRestaurantsOutput, error) {
@@ -95,7 +95,7 @@ func (a mcpCommerceAdapter) SearchRestaurants(ctx context.Context, p mcp.Princip
 		cin.Limit = &l
 	}
 
-	out, err := a.engine.SearchRestaurants(ctx, toAuthPrincipal(p), cin)
+	out, err := a.api.SearchRestaurants(ctx, toAuthPrincipal(p), cin)
 	if err != nil {
 		return mcp.SearchRestaurantsOutput{}, mapDomainErr(err)
 	}
@@ -122,7 +122,7 @@ func (a mcpCommerceAdapter) SearchRestaurants(ctx context.Context, p mcp.Princip
 }
 
 func (a mcpCommerceAdapter) GetMenu(ctx context.Context, p mcp.Principal, in mcp.GetMenuInput) (mcp.GetMenuOutput, error) {
-	out, err := a.engine.GetMenu(ctx, toAuthPrincipal(p), commerce.GetMenuInput{
+	out, err := a.api.GetMenu(ctx, toAuthPrincipal(p), commerce.GetMenuInput{
 		RestaurantID:  in.RestaurantID,
 		IncludeUnsafe: in.IncludeUnsafe,
 	})
@@ -147,17 +147,19 @@ func (a mcpCommerceAdapter) GetMenu(ctx context.Context, p mcp.Principal, in mcp
 		})
 	}
 	return mcp.GetMenuOutput{
-		RestaurantID:       out.RestaurantID,
-		RestaurantName:     out.RestaurantName,
-		IsOpen:             out.IsOpen,
-		UntrustedText:      out.UntrustedText,
-		DescriptionFlagged: out.DescriptionFlagged,
-		Dishes:             dishes,
+		RestaurantID:          out.RestaurantID,
+		RestaurantName:        out.RestaurantName,
+		IsOpen:                out.IsOpen,
+		UntrustedText:         out.UntrustedText,
+		DescriptionFlagged:    out.DescriptionFlagged,
+		HiddenCount:           out.HiddenCount,
+		HiddenUnverifiedCount: out.HiddenUnverifiedCount,
+		Dishes:                dishes,
 	}, nil
 }
 
 func (a mcpCommerceAdapter) AddToCart(ctx context.Context, p mcp.Principal, in mcp.AddToCartInput) (mcp.CartOutput, error) {
-	c, err := a.engine.AddToCart(ctx, toAuthPrincipal(p), commerce.AddToCartInput{
+	c, err := a.api.AddToCart(ctx, toAuthPrincipal(p), commerce.AddToCartInput{
 		DishID:   in.DishID,
 		Quantity: in.Quantity,
 	})
@@ -168,7 +170,7 @@ func (a mcpCommerceAdapter) AddToCart(ctx context.Context, p mcp.Principal, in m
 }
 
 func (a mcpCommerceAdapter) ViewCart(ctx context.Context, p mcp.Principal) (mcp.CartOutput, error) {
-	c, err := a.engine.ViewCart(ctx, toAuthPrincipal(p))
+	c, err := a.api.ViewCart(ctx, toAuthPrincipal(p))
 	if err != nil {
 		return mcp.CartOutput{}, mapDomainErr(err)
 	}
@@ -180,7 +182,7 @@ func (a mcpCommerceAdapter) PreviewOrder(ctx context.Context, p mcp.Principal, i
 	if in.AddressID != nil {
 		addrID = *in.AddressID
 	}
-	pv, err := a.engine.PreviewOrder(ctx, toAuthPrincipal(p), commerce.PreviewOrderInput{AddressID: addrID})
+	pv, err := a.api.PreviewOrder(ctx, toAuthPrincipal(p), commerce.PreviewOrderInput{AddressID: addrID})
 	if err != nil {
 		return mcp.PreviewOrderOutput{}, mapDomainErr(err)
 	}
@@ -202,7 +204,7 @@ func (a mcpCommerceAdapter) PreviewOrder(ctx context.Context, p mcp.Principal, i
 }
 
 func (a mcpCommerceAdapter) PlaceOrder(ctx context.Context, p mcp.Principal, in mcp.PlaceOrderInput) (mcp.PlaceOrderOutput, error) {
-	ord, err := a.engine.PlaceOrder(ctx, toAuthPrincipal(p), commerce.PlaceOrderInput{
+	ord, err := a.api.PlaceOrder(ctx, toAuthPrincipal(p), commerce.PlaceOrderInput{
 		ConfirmationID:       in.ConfirmationID,
 		AcknowledgeHighValue: in.AcknowledgeHighValue,
 	})
@@ -225,7 +227,7 @@ func (a mcpCommerceAdapter) PlaceOrder(ctx context.Context, p mcp.Principal, in 
 }
 
 func (a mcpCommerceAdapter) TrackOrder(ctx context.Context, p mcp.Principal, in mcp.TrackOrderInput) (mcp.TrackOrderOutput, error) {
-	ord, err := a.engine.TrackOrder(ctx, toAuthPrincipal(p), commerce.TrackOrderInput{OrderID: in.OrderID})
+	ord, err := a.api.TrackOrder(ctx, toAuthPrincipal(p), commerce.TrackOrderInput{OrderID: in.OrderID})
 	if err != nil {
 		return mcp.TrackOrderOutput{}, mapDomainErr(err)
 	}
@@ -243,7 +245,7 @@ func (a mcpCommerceAdapter) TrackOrder(ctx context.Context, p mcp.Principal, in 
 }
 
 func (a mcpCommerceAdapter) CancelOrder(ctx context.Context, p mcp.Principal, in mcp.CancelOrderInput) (mcp.CancelOrderOutput, error) {
-	out, err := a.engine.CancelOrder(ctx, toAuthPrincipal(p), commerce.CancelOrderInput{OrderID: in.OrderID})
+	out, err := a.api.CancelOrder(ctx, toAuthPrincipal(p), commerce.CancelOrderInput{OrderID: in.OrderID})
 	if err != nil {
 		return mcp.CancelOrderOutput{}, mapDomainErr(err)
 	}
@@ -255,10 +257,10 @@ func (a mcpCommerceAdapter) CancelOrder(ctx context.Context, p mcp.Principal, in
 	}, nil
 }
 
-func (a mcpCommerceAdapter) ReadProfile(_ context.Context, p mcp.Principal) (mcp.ProfileResource, error) {
-	u, ok := a.store.GetUser(p.UserID)
-	if !ok {
-		return mcp.ProfileResource{}, domain.NewError(domain.ErrNotFound, "user not found")
+func (a mcpCommerceAdapter) ReadProfile(ctx context.Context, p mcp.Principal) (mcp.ProfileResource, error) {
+	u, err := a.api.GetUser(ctx, toAuthPrincipal(p))
+	if err != nil {
+		return mcp.ProfileResource{}, mapDomainErr(err)
 	}
 	var budget int64
 	if u.BudgetPaise != nil {
@@ -277,7 +279,7 @@ func (a mcpCommerceAdapter) ReadProfile(_ context.Context, p mcp.Principal) (mcp
 }
 
 func (a mcpCommerceAdapter) ReadActiveOrders(ctx context.Context, p mcp.Principal) (mcp.ActiveOrdersResource, error) {
-	orders, err := a.engine.ListOrders(ctx, toAuthPrincipal(p), 20)
+	orders, err := a.api.ListOrders(ctx, toAuthPrincipal(p), 20)
 	if err != nil {
 		return mcp.ActiveOrdersResource{}, err
 	}
@@ -406,7 +408,7 @@ func (a inMemoryAgentMCPAdapter) CallTool(ctx context.Context, name string, args
 }
 
 type runtimeApprovalAdapter struct {
-	engine    *commerce.Engine
+	api       resolver.CommerceAPI
 	principal auth.Principal
 }
 
@@ -417,12 +419,12 @@ func (a runtimeApprovalAdapter) RecordApproval(ctx context.Context, userID, conf
 	if !a.principal.HasScope(auth.ScopeOrderPlace) {
 		return domain.NewError(domain.ErrForbidden, "token lacks order:place scope for approval")
 	}
-	_, err := a.engine.ApproveOrder(ctx, a.principal, confirmationID, approval.ChannelRuntime, highValueAck)
+	_, err := a.api.ApproveOrder(ctx, a.principal, confirmationID, approval.ChannelRuntime, highValueAck)
 	return err
 }
 
 func newAgentStreamHandler(deps *serverDeps, provider agent.Provider, sessions agent.SessionStore, allowedHosts, allowedOrigins []string) http.Handler {
-	adapter := mcpCommerceAdapter{engine: deps.engine, store: deps.store}
+	adapter := mcpCommerceAdapter{api: deps.api}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if provider == nil {
@@ -465,7 +467,7 @@ func newAgentStreamHandler(deps *serverDeps, provider agent.Provider, sessions a
 			Provider: provider,
 			MCP:      inMemoryAgentMCPAdapter{client: inMemClient},
 			Sessions: sessions,
-			Approver: runtimeApprovalAdapter{engine: deps.engine, principal: p},
+			Approver: runtimeApprovalAdapter{api: deps.api, principal: p},
 		})
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
