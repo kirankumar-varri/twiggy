@@ -287,16 +287,31 @@ func TestWorkOSNoUnverifiedEmailAutoLink(t *testing.T) {
 		t.Fatalf("expected FORBIDDEN, got %v", err)
 	}
 
-	// Verified email matching existing kind='user' -> link cleanly.
+	// Verified email matching existing password account -> fail closed (prevents pre-account takeover, H-1).
+	if _, err := store.ResolveExternalPrincipal(ctx, "workos", WorkOSClaims{
+		Subject:       "sub-verified-pw",
+		Email:         "existing@example.com",
+		EmailVerified: true,
+	}, "Bengaluru"); err == nil {
+		t.Fatal("expected verified email auto-link onto password account to be rejected (H-1)")
+	} else if de, ok := domain.AsDomainError(err); !ok || de.Code != domain.ErrForbidden {
+		t.Fatalf("expected FORBIDDEN for password account link, got %v", err)
+	}
+
+	// Verified email matching existing passwordless external account -> links cleanly.
+	pwless, err := store.SignInExternal(ctx, "google", "google-pwless-1", "pwless@example.com", "Pwless User", "Bengaluru")
+	if err != nil {
+		t.Fatalf("create passwordless google user: %v", err)
+	}
 	p, err := store.ResolveExternalPrincipal(ctx, "workos", WorkOSClaims{
 		Subject:       "sub-verified-1",
-		Email:         "existing@example.com",
+		Email:         "pwless@example.com",
 		EmailVerified: true,
 	}, "Bengaluru")
 	if err != nil {
-		t.Fatalf("expected verified email link to succeed, got %v", err)
+		t.Fatalf("expected verified email link onto passwordless account to succeed, got %v", err)
 	}
-	if p.UserID != reg.User.ID || p.Kind != PrincipalUser || p.ApprovalMode != ApprovalModeExplicitApp {
+	if p.UserID != pwless.User.ID || p.Kind != PrincipalUser || p.ApprovalMode != ApprovalModeExplicitApp {
 		t.Fatalf("unexpected linked principal: %+v", p)
 	}
 

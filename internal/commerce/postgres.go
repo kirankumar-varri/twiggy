@@ -1004,7 +1004,8 @@ func (s *PostgresStore) PlaceOrder(ctx context.Context, p auth.Principal, in Pla
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var createdOrder domain.Order
-	res, err := s.approvals.ConsumeTx(ctx, tx, p, in.ConfirmationID, in.AcknowledgeHighValue, func(tx pgx.Tx, rec approval.Record) (string, error) {
+	var deniedRestID string
+	res, postRollback, err := s.approvals.ConsumeTxDeferred(ctx, tx, p, in.ConfirmationID, in.AcknowledgeHighValue, func(tx pgx.Tx, rec approval.Record) (string, error) {
 		user, err := s.loadUser(ctx, tx, p.UserID)
 		if err != nil {
 			return "", err
@@ -1021,7 +1022,8 @@ func (s *PostgresStore) PlaceOrder(ctx context.Context, p auth.Principal, in Pla
 			return "", err
 		}
 		if !rest.IsOpen {
-			s.writeAuditTx(ctx, tx, p.UserID, "order.place", "restaurant", rest.ID, "denied", map[string]string{"reason": "restaurant_closed"})
+			// Defer denied audit write until after tx.Rollback completes so we never acquire a second connection while tx holds locks (H-5).
+			deniedRestID = rest.ID
 			return "", domain.NewError(domain.ErrRestaurantClosed, fmt.Sprintf("%s is currently closed", rest.Name))
 		}
 
@@ -1103,7 +1105,14 @@ func (s *PostgresStore) PlaceOrder(ctx context.Context, p auth.Principal, in Pla
 		return orderID, nil
 	})
 	if err != nil {
-		// Commit audit logs for denied restaurant_closed? No — keep denied order rollback clean.
+		// Release tx and all row locks before running post-rollback EXPIRED/audit writes (H-5).
+		_ = tx.Rollback(ctx)
+		if postRollback != nil {
+			postRollback(ctx)
+		}
+		if deniedRestID != "" {
+			s.writeAuditPool(ctx, p.UserID, "order.place", "restaurant", deniedRestID, "denied", map[string]string{"reason": "restaurant_closed"})
+		}
 		return domain.Order{}, err
 	}
 
@@ -1870,6 +1879,17 @@ func (s *PostgresStore) advanceOrderTx(ctx context.Context, tx pgx.Tx, ord *doma
 	}
 	ord.Cancellable = ord.Status.CanCancel()
 	return nil
+}
+
+func (s *PostgresStore) writeAuditPool(ctx context.Context, actorID, action, entityType, entityID, outcome string, meta map[string]string) {
+	if meta == nil {
+		meta = map[string]string{}
+	}
+	metaJSON, _ := json.Marshal(meta)
+	_, _ = s.pool.Exec(ctx, `
+		INSERT INTO audit_log (id, actor_id, action, entity_type, entity_id, outcome, metadata, occurred_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
+	`, newID("aud_"), actorID, action, entityType, entityID, outcome, string(metaJSON), s.now().UTC())
 }
 
 func (s *PostgresStore) writeAuditTx(ctx context.Context, tx pgx.Tx, actorID, action, entityType, entityID, outcome string, meta map[string]string) {

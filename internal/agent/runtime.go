@@ -586,6 +586,9 @@ func (r *Runtime) maybeHandleApproval(
 
 	var decision ApprovalDecision
 	if req.AppApproval != nil {
+		if sm.Current() != StateAwaitApproval {
+			return false, TurnResult{}, nil
+		}
 		if req.AppApproval.ConfirmationID != sess.PendingPreview.ConfirmationID {
 			return false, TurnResult{}, nil
 		}

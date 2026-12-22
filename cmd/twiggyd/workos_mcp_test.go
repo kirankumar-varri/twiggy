@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -357,10 +358,18 @@ func TestWorkOSApprovalStillEnforced(t *testing.T) {
 	srv := httptest.NewServer(deps.handler)
 	defer srv.Close()
 
-	// Pre-register an onboarded explicit_app user with verified email.
-	_, su := workOSGQLCall(t, srv.URL, "", `mutation { signUp(email:"explicit@example.com",password:"strong-pass-123",name:"Exp",city:"Bengaluru") { token user { id } } }`, nil)
-	sesTok := su["data"].(map[string]any)["signUp"].(map[string]any)["token"].(string)
-	_, _ = workOSGQLCall(t, srv.URL, sesTok, `mutation { updateProfile(input: { allergens: [] }) { id allergenProfileCompleted } }`, nil)
+	// Pre-register an onboarded passwordless explicit_app user with verified email.
+	// Verified external-to-external linking is allowed, while silent linking onto
+	// password-based accounts is refused (checked below).
+	memAuth, ok := deps.authStore.(*auth.MemoryStore)
+	if !ok {
+		t.Fatal("expected MemoryStore authenticator")
+	}
+	sess, err := memAuth.SignInExternal(context.Background(), "google", "google-sub-explicit", "explicit@example.com", "Exp", "Bengaluru")
+	if err != nil {
+		t.Fatalf("SignInExternal failed: %v", err)
+	}
+	_, _ = workOSGQLCall(t, srv.URL, sess.Token, `mutation { updateProfile(input: { allergens: [] }) { id allergenProfileCompleted } }`, nil)
 
 	// Mint WorkOS JWT with spoofed approval_mode / diet / allergen claims.
 	now := time.Now().UTC()
@@ -377,24 +386,42 @@ func TestWorkOSApprovalStillEnforced(t *testing.T) {
 		"exp":                        now.Add(10 * time.Minute).Unix(),
 	})
 
-	_, isErr, cartOut, _ := callMCP(t, srv.URL, jwt, "", "add_to_cart", map[string]any{"dish_id": "D0001", "quantity": 1})
-	if isErr {
-		t.Fatalf("add_to_cart failed: %v", cartOut)
+	code, isErr, cartOut, _ := callMCP(t, srv.URL, jwt, "", "add_to_cart", map[string]any{"dish_id": "D0001", "quantity": 1})
+	if code != http.StatusOK || isErr {
+		t.Fatalf("add_to_cart failed: code=%d out=%v", code, cartOut)
 	}
-	_, isErr, prevOut, _ := callMCP(t, srv.URL, jwt, "", "preview_order", map[string]any{})
-	if isErr {
-		t.Fatalf("preview_order failed: %v", prevOut)
+	code, isErr, prevOut, _ := callMCP(t, srv.URL, jwt, "", "preview_order", map[string]any{})
+	if code != http.StatusOK || isErr {
+		t.Fatalf("preview_order failed: code=%d out=%v", code, prevOut)
 	}
-	confID := prevOut["confirmation_id"].(string)
+	confID, _ := prevOut["confirmation_id"].(string)
+	if confID == "" {
+		t.Fatalf("missing confirmation_id in preview_order response: %v", prevOut)
+	}
 
 	// Must still enforce explicit_app approval despite spoofed JWT claim.
-	_, isErr, ordOut, _ := callMCP(t, srv.URL, jwt, "", "place_order", map[string]any{"confirmation_id": confID})
-	if !isErr || ordOut["code"] != "CONFIRMATION_REQUIRED" {
-		t.Fatalf("expected CONFIRMATION_REQUIRED for explicit_app user via WorkOS JWT, got isErr=%v out=%v", isErr, ordOut)
+	code, isErr, ordOut, _ := callMCP(t, srv.URL, jwt, "", "place_order", map[string]any{"confirmation_id": confID})
+	if code != http.StatusOK || !isErr || ordOut["code"] != "CONFIRMATION_REQUIRED" {
+		t.Fatalf("expected CONFIRMATION_REQUIRED for explicit_app user via WorkOS JWT, got code=%d isErr=%v out=%v", code, isErr, ordOut)
+	}
+
+	// Password-based accounts must reject silent WorkOS email linking (H-1).
+	_, _ = workOSGQLCall(t, srv.URL, "", `mutation { signUp(email:"pw-explicit@example.com",password:"strong-pass-123",name:"PwExp",city:"Bengaluru") { token } }`, nil)
+	pwJWT := signWorkOSTestToken(t, priv, "k1", map[string]any{
+		"iss":            cfg.MCPOAuthIssuer,
+		"aud":            cfg.MCPOAuthResourceURL,
+		"sub":            "workos-sub-pw-explicit",
+		"email":          "pw-explicit@example.com",
+		"email_verified": true,
+		"iat":            now.Add(-time.Minute).Unix(),
+		"exp":            now.Add(10 * time.Minute).Unix(),
+	})
+	if code, _, _, _ := callMCP(t, srv.URL, pwJWT, "", "view_cart", map[string]any{}); code != http.StatusUnauthorized {
+		t.Fatalf("expected HTTP 401 when WorkOS JWT tries to silently link onto password account, got %d", code)
 	}
 
 	// Verify raw JWT never leaked into logs.
-	if strings.Contains(logs.String(), jwt) {
+	if strings.Contains(logs.String(), jwt) || strings.Contains(logs.String(), pwJWT) {
 		t.Fatal("raw WorkOS JWT leaked into server logs")
 	}
 }

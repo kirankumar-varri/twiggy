@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"context"
+	"strings"
 
 	"github.com/kirankumar-varri/twiggy/graph/model"
 	"github.com/kirankumar-varri/twiggy/internal/auth"
@@ -13,6 +14,29 @@ func requirePrincipal(ctx context.Context) (auth.Principal, error) {
 	p, ok := auth.PrincipalFromContext(ctx)
 	if !ok || p.UserID == "" {
 		return auth.Principal{}, domain.NewError(domain.ErrUnauthenticated, "authentication required")
+	}
+	return p, nil
+}
+
+func requireScope(ctx context.Context, scope string) (auth.Principal, error) {
+	p, err := requirePrincipal(ctx)
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	if !p.HasScope(scope) {
+		return auth.Principal{}, domain.NewError(domain.ErrForbidden, "insufficient token scope: "+scope)
+	}
+	return p, nil
+}
+
+func requireInteractiveSession(ctx context.Context) (auth.Principal, error) {
+	p, err := requirePrincipal(ctx)
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	raw, ok := auth.RawTokenFromContext(ctx)
+	if p.Kind != auth.PrincipalUser || !ok || !strings.HasPrefix(raw, auth.TokenPrefixSession) {
+		return auth.Principal{}, domain.NewError(domain.ErrForbidden, "this action requires an interactive app session")
 	}
 	return p, nil
 }
