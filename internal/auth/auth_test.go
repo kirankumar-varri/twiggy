@@ -162,3 +162,26 @@ func TestSEC_13_NoTokenLeakAndEvalGuards(t *testing.T) {
 		t.Fatalf("expected 429 when rate limited, got %d", rr3.Code)
 	}
 }
+
+func TestExpiredEvalUsersFreeActiveCap(t *testing.T) {
+	audit := &captureAudit{}
+	store := NewMemoryStore(NewPasswordHasher(), audit)
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	store.SetClock(func() time.Time { return now })
+
+	if _, _, _, err := store.CreateEvalPrincipal(domain.User{City: "Bengaluru"}, 5*time.Minute, 1); err != nil {
+		t.Fatalf("first eval principal failed: %v", err)
+	}
+	if _, _, _, err := store.CreateEvalPrincipal(domain.User{City: "Pune"}, 5*time.Minute, 1); err == nil {
+		t.Fatal("expected active cap error before expiry")
+	}
+
+	// Advance clock past TTL -> expired eval user frees up the active cap immediately.
+	now = now.Add(6 * time.Minute)
+	if store.ActiveEvalUsers() != 0 {
+		t.Fatalf("expected 0 active eval users after expiry, got %d", store.ActiveEvalUsers())
+	}
+	if _, _, _, err := store.CreateEvalPrincipal(domain.User{City: "Mumbai"}, 5*time.Minute, 1); err != nil {
+		t.Fatalf("expected eval creation to succeed after prior expiry, got %v", err)
+	}
+}

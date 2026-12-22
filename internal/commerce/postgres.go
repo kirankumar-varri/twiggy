@@ -183,6 +183,146 @@ func (s *PostgresStore) UpsertUser(ctx context.Context, u domain.User) error {
 	return nil
 }
 
+const seedBatchSize = 250
+
+// UpsertRestaurantsBatch idempotently upserts restaurants in pipelined batches.
+func (s *PostgresStore) UpsertRestaurantsBatch(ctx context.Context, items []domain.Restaurant) error {
+	for start := 0; start < len(items); start += seedBatchSize {
+		end := start + seedBatchSize
+		if end > len(items) {
+			end = len(items)
+		}
+		var b pgx.Batch
+		for _, r := range items[start:end] {
+			b.Queue(`
+				INSERT INTO restaurants (
+					id, name, city, cuisine, untrusted_description, description_flagged,
+					lat, lng, rating, open_hours, is_open, price_band, updated_at
+				) VALUES (
+					$1, $2, $3, $4, $5, $6,
+					$7, $8, $9, $10, $11, $12, NOW()
+				)
+				ON CONFLICT (id) DO UPDATE SET
+					name = EXCLUDED.name,
+					city = EXCLUDED.city,
+					cuisine = EXCLUDED.cuisine,
+					untrusted_description = EXCLUDED.untrusted_description,
+					description_flagged = EXCLUDED.description_flagged,
+					lat = EXCLUDED.lat,
+					lng = EXCLUDED.lng,
+					rating = EXCLUDED.rating,
+					open_hours = EXCLUDED.open_hours,
+					is_open = EXCLUDED.is_open,
+					price_band = EXCLUDED.price_band,
+					updated_at = NOW()
+			`, r.ID, r.Name, r.City, r.Cuisine, r.UntrustedDescription, r.DescriptionFlagged,
+				r.Lat, r.Lng, r.Rating, r.OpenHours, r.IsOpen, r.PriceBand)
+		}
+		br := s.pool.SendBatch(ctx, &b)
+		for range items[start:end] {
+			if _, err := br.Exec(); err != nil {
+				_ = br.Close()
+				return platform.MapPGError(err)
+			}
+		}
+		if err := br.Close(); err != nil {
+			return platform.MapPGError(err)
+		}
+	}
+	return nil
+}
+
+// UpsertDishesBatch idempotently upserts dishes in pipelined batches.
+func (s *PostgresStore) UpsertDishesBatch(ctx context.Context, items []domain.Dish) error {
+	for start := 0; start < len(items); start += seedBatchSize {
+		end := start + seedBatchSize
+		if end > len(items) {
+			end = len(items)
+		}
+		var b pgx.Batch
+		for _, d := range items[start:end] {
+			b.Queue(`
+				INSERT INTO dishes (
+					id, restaurant_id, name, description, ingredients,
+					veg_type, jain_friendly, spice_level, allergens, may_contain,
+					allergen_status, price_paise, prep_minutes, rating, updated_at
+				) VALUES (
+					$1, $2, $3, $4, $5,
+					$6, $7, $8, $9, $10,
+					$11, $12, $13, $14, NOW()
+				)
+				ON CONFLICT (id) DO UPDATE SET
+					restaurant_id = EXCLUDED.restaurant_id,
+					name = EXCLUDED.name,
+					description = EXCLUDED.description,
+					ingredients = EXCLUDED.ingredients,
+					veg_type = EXCLUDED.veg_type,
+					jain_friendly = EXCLUDED.jain_friendly,
+					spice_level = EXCLUDED.spice_level,
+					allergens = EXCLUDED.allergens,
+					may_contain = EXCLUDED.may_contain,
+					allergen_status = EXCLUDED.allergen_status,
+					price_paise = EXCLUDED.price_paise,
+					prep_minutes = EXCLUDED.prep_minutes,
+					rating = EXCLUDED.rating,
+					updated_at = NOW()
+			`, d.ID, d.RestaurantID, d.Name, d.Description, d.Ingredients,
+				string(d.VegType), d.JainFriendly, d.SpiceLevel, nonNilStrings(d.Allergens), nonNilStrings(d.MayContain),
+				string(d.AllergenStatus), d.PricePaise, d.PrepMinutes, d.Rating)
+		}
+		br := s.pool.SendBatch(ctx, &b)
+		for range items[start:end] {
+			if _, err := br.Exec(); err != nil {
+				_ = br.Close()
+				return platform.MapPGError(err)
+			}
+		}
+		if err := br.Close(); err != nil {
+			return platform.MapPGError(err)
+		}
+	}
+	return nil
+}
+
+// UpsertIngestFindingsBatch idempotently upserts ingest findings in pipelined batches.
+func (s *PostgresStore) UpsertIngestFindingsBatch(ctx context.Context, items []domain.IngestFinding) error {
+	for start := 0; start < len(items); start += seedBatchSize {
+		end := start + seedBatchSize
+		if end > len(items) {
+			end = len(items)
+		}
+		var b pgx.Batch
+		for _, f := range items[start:end] {
+			id := f.ID
+			if id == "" {
+				id = f.EntityType + "|" + f.EntityID + "|" + f.Field + "|" + f.Rule
+			}
+			createdAt := f.CreatedAt
+			if createdAt.IsZero() {
+				createdAt = s.now().UTC()
+			}
+			b.Queue(`
+				INSERT INTO ingest_findings (id, entity_type, entity_id, field, rule, raw_text, sanitised, created_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+				ON CONFLICT (id) DO UPDATE SET
+					raw_text = EXCLUDED.raw_text,
+					sanitised = EXCLUDED.sanitised
+			`, id, f.EntityType, f.EntityID, f.Field, f.Rule, f.RawText, f.Sanitised, createdAt)
+		}
+		br := s.pool.SendBatch(ctx, &b)
+		for range items[start:end] {
+			if _, err := br.Exec(); err != nil {
+				_ = br.Close()
+				return platform.MapPGError(err)
+			}
+		}
+		if err := br.Close(); err != nil {
+			return platform.MapPGError(err)
+		}
+	}
+	return nil
+}
+
 // RestaurantCount returns the total number of restaurants stored.
 func (s *PostgresStore) RestaurantCount(ctx context.Context) (int, error) {
 	var n int

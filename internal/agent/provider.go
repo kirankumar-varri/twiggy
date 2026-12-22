@@ -109,16 +109,18 @@ func EstimateCostUSD(model string, u Usage) float64 {
 	m := strings.ToLower(model)
 	var inPerM, outPerM float64
 	switch {
-	case strings.Contains(m, "flash-lite"):
-		inPerM, outPerM = 0.075, 0.30
+	case strings.Contains(m, "3.5-flash-lite"), strings.Contains(m, "flash-lite"):
+		inPerM, outPerM = 0.30, 2.50
+	case strings.Contains(m, "3.6-flash"), strings.Contains(m, "3.5-flash"):
+		inPerM, outPerM = 1.50, 9.00
 	case strings.Contains(m, "flash"):
-		inPerM, outPerM = 0.15, 0.60
+		inPerM, outPerM = 0.30, 2.50
 	case strings.Contains(m, "pro"):
 		inPerM, outPerM = 1.25, 5.00
 	case strings.Contains(m, "fake"):
 		return 0
 	default:
-		inPerM, outPerM = 0.50, 1.50
+		inPerM, outPerM = 0.50, 2.50
 	}
 	return (float64(u.InputTokens)/1_000_000.0)*inPerM + (float64(u.OutputTokens)/1_000_000.0)*outPerM
 }

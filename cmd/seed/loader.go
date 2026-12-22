@@ -21,6 +21,13 @@ type CatalogSink interface {
 	UpsertIngestFinding(ctx context.Context, f domain.IngestFinding) error
 }
 
+// BatchCatalogSink is an optional fast path for bulk idempotent upserts over high-latency links.
+type BatchCatalogSink interface {
+	UpsertRestaurantsBatch(ctx context.Context, items []domain.Restaurant) error
+	UpsertDishesBatch(ctx context.Context, items []domain.Dish) error
+	UpsertIngestFindingsBatch(ctx context.Context, items []domain.IngestFinding) error
+}
+
 type memoryCatalogSink struct {
 	store *commerce.MemoryStore
 }
@@ -106,6 +113,9 @@ func LoadDatasetInto(ctx context.Context, dataDir string, sink CatalogSink) (Rep
 	}
 
 	validRestaurants := make(map[string]bool, len(rawRestaurants))
+	batchSink, useBatch := sink.(BatchCatalogSink)
+	restaurantsToLoad := make([]domain.Restaurant, 0, len(rawRestaurants))
+	var findingsToLoad []domain.IngestFinding
 	for _, rr := range rawRestaurants {
 		if reason := validateRestaurant(rr); reason != "" {
 			rep.Quarantined = append(rep.Quarantined, QuarantinedRow{
@@ -120,7 +130,7 @@ func LoadDatasetInto(ctx context.Context, dataDir string, sink CatalogSink) (Rep
 		descRes := det.Inspect(rr.Description)
 		flagged := nameRes.Flagged || descRes.Flagged
 
-		if err := sink.UpsertRestaurant(ctx, domain.Restaurant{
+		r := domain.Restaurant{
 			ID:                   strings.TrimSpace(rr.ID),
 			Name:                 nameRes.Sanitised,
 			City:                 strings.TrimSpace(rr.City),
@@ -133,14 +143,17 @@ func LoadDatasetInto(ctx context.Context, dataDir string, sink CatalogSink) (Rep
 			OpenHours:            strings.TrimSpace(rr.OpenHours),
 			IsOpen:               rr.IsOpen,
 			PriceBand:            rr.PriceBand,
-		}); err != nil {
+		}
+		if useBatch {
+			restaurantsToLoad = append(restaurantsToLoad, r)
+		} else if err := sink.UpsertRestaurant(ctx, r); err != nil {
 			return rep, fmt.Errorf("upsert restaurant %s: %w", rr.ID, err)
 		}
 
 		if flagged {
 			rep.RestaurantsFlagged++
 			for _, f := range nameRes.Findings {
-				if err := sink.UpsertIngestFinding(ctx, domain.IngestFinding{
+				item := domain.IngestFinding{
 					EntityType: "restaurant",
 					EntityID:   rr.ID,
 					Field:      "name",
@@ -148,13 +161,16 @@ func LoadDatasetInto(ctx context.Context, dataDir string, sink CatalogSink) (Rep
 					RawText:    rr.Name,
 					Sanitised:  nameRes.Sanitised,
 					CreatedAt:  now,
-				}); err != nil {
+				}
+				if useBatch {
+					findingsToLoad = append(findingsToLoad, item)
+				} else if err := sink.UpsertIngestFinding(ctx, item); err != nil {
 					return rep, fmt.Errorf("upsert finding for restaurant %s: %w", rr.ID, err)
 				}
 				rep.FindingsRecorded++
 			}
 			for _, f := range descRes.Findings {
-				if err := sink.UpsertIngestFinding(ctx, domain.IngestFinding{
+				item := domain.IngestFinding{
 					EntityType: "restaurant",
 					EntityID:   rr.ID,
 					Field:      "description",
@@ -162,7 +178,10 @@ func LoadDatasetInto(ctx context.Context, dataDir string, sink CatalogSink) (Rep
 					RawText:    rr.Description,
 					Sanitised:  descRes.Sanitised,
 					CreatedAt:  now,
-				}); err != nil {
+				}
+				if useBatch {
+					findingsToLoad = append(findingsToLoad, item)
+				} else if err := sink.UpsertIngestFinding(ctx, item); err != nil {
 					return rep, fmt.Errorf("upsert finding for restaurant %s: %w", rr.ID, err)
 				}
 				rep.FindingsRecorded++
@@ -171,6 +190,11 @@ func LoadDatasetInto(ctx context.Context, dataDir string, sink CatalogSink) (Rep
 
 		validRestaurants[rr.ID] = true
 		rep.RestaurantsLoaded++
+	}
+	if useBatch && len(restaurantsToLoad) > 0 {
+		if err := batchSink.UpsertRestaurantsBatch(ctx, restaurantsToLoad); err != nil {
+			return rep, fmt.Errorf("batch upsert restaurants: %w", err)
+		}
 	}
 
 	dBytes, err := os.ReadFile(filepath.Join(dataDir, "dishes.json"))
@@ -182,6 +206,7 @@ func LoadDatasetInto(ctx context.Context, dataDir string, sink CatalogSink) (Rep
 		return rep, fmt.Errorf("decode dishes.json: %w", err)
 	}
 
+	dishesToLoad := make([]domain.Dish, 0, len(rawDishes))
 	for _, rd := range rawDishes {
 		if reason := validateDish(rd, validRestaurants); reason != "" {
 			rep.Quarantined = append(rep.Quarantined, QuarantinedRow{
@@ -202,7 +227,7 @@ func LoadDatasetInto(ctx context.Context, dataDir string, sink CatalogSink) (Rep
 			rep.DishesUnknown++
 		}
 
-		if err := sink.UpsertDish(ctx, domain.Dish{
+		d := domain.Dish{
 			ID:             strings.TrimSpace(rd.ID),
 			RestaurantID:   strings.TrimSpace(rd.RestaurantID),
 			Name:           nameRes.Sanitised,
@@ -214,13 +239,16 @@ func LoadDatasetInto(ctx context.Context, dataDir string, sink CatalogSink) (Rep
 			PricePaise:     rd.Price * int64(domain.PaisePerINR),
 			PrepMinutes:    rd.PrepMinutes,
 			Rating:         rd.Rating,
-		}); err != nil {
+		}
+		if useBatch {
+			dishesToLoad = append(dishesToLoad, d)
+		} else if err := sink.UpsertDish(ctx, d); err != nil {
 			return rep, fmt.Errorf("upsert dish %s: %w", rd.ID, err)
 		}
 
 		if nameRes.Flagged {
 			for _, f := range nameRes.Findings {
-				if err := sink.UpsertIngestFinding(ctx, domain.IngestFinding{
+				item := domain.IngestFinding{
 					EntityType: "dish",
 					EntityID:   rd.ID,
 					Field:      "name",
@@ -228,7 +256,10 @@ func LoadDatasetInto(ctx context.Context, dataDir string, sink CatalogSink) (Rep
 					RawText:    rd.Name,
 					Sanitised:  nameRes.Sanitised,
 					CreatedAt:  now,
-				}); err != nil {
+				}
+				if useBatch {
+					findingsToLoad = append(findingsToLoad, item)
+				} else if err := sink.UpsertIngestFinding(ctx, item); err != nil {
 					return rep, fmt.Errorf("upsert finding for dish %s: %w", rd.ID, err)
 				}
 				rep.FindingsRecorded++
@@ -236,6 +267,18 @@ func LoadDatasetInto(ctx context.Context, dataDir string, sink CatalogSink) (Rep
 		}
 
 		rep.DishesLoaded++
+	}
+	if useBatch {
+		if len(dishesToLoad) > 0 {
+			if err := batchSink.UpsertDishesBatch(ctx, dishesToLoad); err != nil {
+				return rep, fmt.Errorf("batch upsert dishes: %w", err)
+			}
+		}
+		if len(findingsToLoad) > 0 {
+			if err := batchSink.UpsertIngestFindingsBatch(ctx, findingsToLoad); err != nil {
+				return rep, fmt.Errorf("batch upsert findings: %w", err)
+			}
+		}
 	}
 
 	return rep, nil

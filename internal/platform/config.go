@@ -11,6 +11,7 @@ import (
 type Config struct {
 	Port                string
 	DatabaseURL         string
+	DatabaseURLDirect   string
 	SimSpeed            float64
 	EvalEnabled         bool
 	EvalMaxActiveUsers  int
@@ -28,6 +29,7 @@ func LoadConfig() Config {
 	return Config{
 		Port:                envOr("PORT", "8080"),
 		DatabaseURL:         envOr("DATABASE_URL", ""),
+		DatabaseURLDirect:   envOr("DATABASE_URL_DIRECT", ""),
 		SimSpeed:            envFloat("SIM_SPEED", 1.0),
 		EvalEnabled:         envBool("EVAL_ENABLED", false),
 		EvalMaxActiveUsers:  envInt("EVAL_MAX_ACTIVE_USERS", 100),
@@ -36,7 +38,7 @@ func LoadConfig() Config {
 		AllowedHosts:        envCSV("ALLOWED_HOSTS", []string{"localhost", "127.0.0.1"}),
 		MaxBodyBytes:        int64(envInt("MAX_BODY_BYTES", 64*1024)),
 		RateLimitPerMin:     envInt("RATE_LIMIT_PER_MIN", 120),
-		EvalRateLimitPerMin: envInt("EVAL_RATE_LIMIT_PER_MIN", 20),
+		EvalRateLimitPerMin: envInt("EVAL_RATE_LIMIT_PER_MIN", 60),
 		DataDir:             envOr("DATA_DIR", "data/twiggy_genie_v1"),
 	}
 }

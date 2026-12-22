@@ -32,6 +32,7 @@ type serverDeps struct {
 	engine    *commerce.Engine
 	sessions  *agent.MemorySessionStore
 	handler   http.Handler
+	closeDB   func()
 }
 
 func buildServer(cfg platform.Config, logger *slog.Logger) *serverDeps {
@@ -88,8 +89,24 @@ func buildServerWithProvider(cfg platform.Config, logger *slog.Logger, provider 
 		sessions:  sessions,
 	}
 
+	var (
+		dbPing  func(context.Context) error
+		closeDB func()
+	)
+	if cfg.DatabaseURL != "" {
+		pool, dbErr := platform.OpenDB(context.Background(), cfg.DatabaseURL)
+		if dbErr != nil {
+			logger.Warn("database pool init failed for healthz", "error", dbErr.Error())
+			dbPing = func(context.Context) error { return dbErr }
+		} else {
+			dbPing = pool.Ping
+			closeDB = pool.Close
+		}
+	}
+	deps.closeDB = closeDB
+
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", httpx.Healthz)
+	mux.HandleFunc("/healthz", healthzHandler(dbPing))
 	mux.HandleFunc("/readyz", httpx.Readyz(func() bool { return ready }))
 	mux.HandleFunc("/api/eval/token", auth.EvalTokenHandler(authStore, auth.EvalTokenConfig{
 		Enabled:        cfg.EvalEnabled,
@@ -139,10 +156,33 @@ func buildServerWithProvider(cfg platform.Config, logger *slog.Logger, provider 
 	return deps
 }
 
+func healthzHandler(ping func(context.Context) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if ping == nil {
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "db": "memory"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := ping(ctx); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "degraded", "db": "error"})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "db": "ok"})
+	}
+}
+
 func main() {
 	cfg := platform.LoadConfig()
 	logger := platform.NewLogger(os.Stdout, slog.LevelInfo)
 	deps := buildServer(cfg, logger)
+	if deps.closeDB != nil {
+		defer deps.closeDB()
+	}
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
