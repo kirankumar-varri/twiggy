@@ -13,6 +13,7 @@ export type AgentEventType =
   | 'tool_result'
   | 'cart_updated'
   | 'approval_required'
+  | 'order_tracking'
   | 'final'
   | 'error';
 
