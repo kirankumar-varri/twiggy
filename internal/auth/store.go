@@ -63,6 +63,7 @@ type MemoryStore struct {
 	now          func() time.Time
 	usersByID    map[string]*account
 	usersByEmail map[string]string
+	externalIDs  map[string]string
 	tokensByHash map[string]*TokenRecord
 	tokensByID   map[string]string // id -> hash
 	refreshHash  map[string]string // refreshHash -> accessTokenID

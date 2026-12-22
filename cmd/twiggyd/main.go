@@ -68,6 +68,8 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 
 	ipLimiter := httpx.NewRateLimiter(cfg.RateLimitPerMin, time.Minute)
 	evalLimiter := httpx.NewRateLimiter(cfg.EvalRateLimitPerMin, time.Minute)
+	googleAuthLimiter := httpx.NewRateLimiter(20, time.Minute)
+	googleVerifier := auth.NewGoogleIDTokenVerifier(cfg.GoogleClientIDs)
 	evalCfg := auth.EvalTokenConfig{
 		Enabled:        cfg.EvalEnabled,
 		MaxActiveUsers: cfg.EvalMaxActiveUsers,
@@ -80,6 +82,7 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 		memApprovs  *approval.Service
 		memEngine   *commerce.Engine
 		authBackend auth.Authenticator
+		extAuth     auth.ExternalAuthStore
 		commerceAPI resolver.CommerceAPI
 		gqlAuth     resolver.AuthAPI
 		evalHandler http.HandlerFunc
@@ -99,6 +102,7 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 		pgStore := commerce.NewPostgresStore(pool, pgApprovals, cfg.SimSpeed)
 
 		authBackend = pgAuth
+		extAuth = pgAuth
 		commerceAPI = pgStore
 		gqlAuth = resolver.PostgresAuthAdapter{Store: pgAuth}
 		evalHandler = auth.EvalTokenHandlerPG(pgAuth, evalCfg)
@@ -134,6 +138,7 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 		}
 
 		authBackend = memAuth
+		extAuth = memAuth
 		commerceAPI = memEngine
 		gqlAuth = resolver.MemoryAuthAdapter{Store: memAuth}
 		evalHandler = auth.EvalTokenHandler(memAuth, evalCfg)
@@ -169,6 +174,9 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 	mux.HandleFunc("/healthz", healthzHandler(dbPing))
 	mux.HandleFunc("/readyz", httpx.Readyz(readyFn))
 	mux.HandleFunc("/api/eval/token", evalHandler)
+	mux.HandleFunc("/api/auth/google", auth.GoogleAuthHandler(extAuth, googleVerifier, func(ip string) bool {
+		return googleAuthLimiter.Allow("gauth:" + ip)
+	}))
 	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/graphql", resolver.NewExecutableHandler(
 		commerceAPI,
