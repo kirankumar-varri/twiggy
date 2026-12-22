@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -9,7 +9,9 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../../src/context/AppContext.tsx';
+import { AllergenPromptCard } from '../../src/components/AllergenPromptCard.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import { formatPaise } from '../../src/domain/format.ts';
 import {
@@ -20,10 +22,12 @@ import {
 } from '../../src/errors/errorMap.ts';
 import type { Cart, UpdateCartItemResult } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
-import { COLORS } from '../../src/theme/colors.ts';
+import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
 
 export default function CartScreen() {
-  const { client, cart, refreshCart, setCartState } = useApp();
+  const { client, cart, user, refreshCart, setCartState } = useApp();
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const [busyDishId, setBusyDishId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -92,16 +96,28 @@ export default function CartScreen() {
     }
   };
 
+  const needsAllergenProfile = user?.allergenProfileCompleted === false;
   const hasItems = Boolean(cart && cart.items.length > 0);
   const hasUnsafe = Boolean(cart?.items.some((item) => !item.safe));
-  const blocked = !hasItems || !cart?.restaurantOpen || hasUnsafe;
+  const blocked = !hasItems || !cart?.restaurantOpen || hasUnsafe || needsAllergenProfile;
 
   return (
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={handleRefresh}
+          tintColor={colors.primaryText}
+          colors={[colors.primary]}
+        />
+      }
     >
+      {needsAllergenProfile ? (
+        <AllergenPromptCard onPress={() => router.push('/profile')} />
+      ) : null}
+
       {error ? (
         <ErrorBanner
           error={error}
@@ -112,9 +128,13 @@ export default function CartScreen() {
 
       {!hasItems ? (
         <View style={styles.emptyBox}>
+          <Ionicons name="cart-outline" size={38} color={colors.textMuted} />
           <Text style={styles.emptyTitle}>Your cart is empty</Text>
-          <Text style={styles.emptySubtitle}>Browse restaurants directly or ask Genie to suggest safe meals.</Text>
-          <Pressable style={styles.primaryBtn} onPress={() => router.push('/(tabs)')}>
+          <Text style={styles.emptySubtitle}>Browse restaurants directly or ask Genie to suggest dishes.</Text>
+          <Pressable
+            style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+            onPress={() => router.push('/(tabs)')}
+          >
             <Text style={styles.primaryBtnText}>Browse restaurants</Text>
           </Pressable>
         </View>
@@ -134,8 +154,11 @@ export default function CartScreen() {
           </View>
 
           <View style={styles.card}>
-            {cart!.items.map((item) => (
-              <View key={item.dishId} style={styles.itemRow}>
+            {cart!.items.map((item, idx) => (
+              <View
+                key={item.dishId}
+                style={[styles.itemRow, idx === cart!.items.length - 1 && styles.itemRowLast]}
+              >
                 <View style={styles.itemInfo}>
                   <Text style={styles.itemName}>{item.name}</Text>
                   <Text style={styles.itemMeta}>{formatPaise(item.unitPricePaise)} each</Text>
@@ -146,19 +169,19 @@ export default function CartScreen() {
 
                 <View style={styles.qtyControls}>
                   <Pressable
-                    style={styles.qtyBtn}
+                    style={({ pressed }) => [styles.qtyBtn, pressed && styles.pressed]}
                     disabled={busyDishId === item.dishId}
                     onPress={() => updateQty(item.dishId, item.quantity - 1)}
                   >
-                    <Text style={styles.qtyBtnText}>-</Text>
+                    <Text style={styles.qtyBtnText}>−</Text>
                   </Pressable>
                   {busyDishId === item.dishId ? (
-                    <ActivityIndicator size="small" color={COLORS.primary} />
+                    <ActivityIndicator size="small" color={colors.primaryText} />
                   ) : (
                     <Text style={styles.qtyValue}>{item.quantity}</Text>
                   )}
                   <Pressable
-                    style={styles.qtyBtn}
+                    style={({ pressed }) => [styles.qtyBtn, pressed && styles.pressed]}
                     disabled={busyDishId === item.dishId}
                     onPress={() => updateQty(item.dishId, item.quantity + 1)}
                   >
@@ -197,14 +220,23 @@ export default function CartScreen() {
           </View>
 
           <Pressable
-            style={[styles.primaryBtn, blocked && styles.disabled]}
+            style={({ pressed }) => [
+              styles.primaryBtn,
+              blocked && styles.disabled,
+              pressed && !blocked && styles.pressed,
+            ]}
             disabled={blocked}
             onPress={() => router.push('/checkout')}
           >
-            <Text style={styles.primaryBtnText}>Proceed to Checkout</Text>
+            <Text style={styles.primaryBtnText}>
+              {needsAllergenProfile ? 'Set Allergen Profile to Checkout' : 'Proceed to Checkout'}
+            </Text>
           </Pressable>
 
-          <Pressable style={styles.clearBtn} onPress={clearCart}>
+          <Pressable
+            style={({ pressed }) => [styles.clearBtn, pressed && styles.pressed]}
+            onPress={clearCart}
+          >
             <Text style={styles.clearBtnText}>Clear cart</Text>
           </Pressable>
         </>
@@ -213,86 +245,99 @@ export default function CartScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
-  content: { padding: 14, gap: 12 },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 12,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 8,
-  },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  restaurant: { fontSize: 16, fontWeight: '700', color: COLORS.text },
-  rev: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.info,
-    backgroundColor: COLORS.infoSoft,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  flagDanger: { fontSize: 12, color: COLORS.danger, fontWeight: '600' },
-  itemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  itemInfo: { flex: 1, gap: 2 },
-  itemName: { fontSize: 14, fontWeight: '600', color: COLORS.text },
-  itemMeta: { fontSize: 12, color: COLORS.textMuted },
-  qtyControls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  qtyBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.surfaceMuted,
-  },
-  qtyBtnText: { fontSize: 16, fontWeight: '700', color: COLORS.text },
-  qtyValue: { fontSize: 14, fontWeight: '700', color: COLORS.text, minWidth: 18, textAlign: 'center' },
-  lineTotal: { fontSize: 14, fontWeight: '600', color: COLORS.text, minWidth: 68, textAlign: 'right' },
-  sectionTitle: { fontSize: 14, fontWeight: '700', color: COLORS.text },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  muted: { fontSize: 13, color: COLORS.textMuted },
-  amount: { fontSize: 14, color: COLORS.text },
-  divider: { height: 1, backgroundColor: COLORS.border, marginVertical: 4 },
-  totalLabel: { fontSize: 15, fontWeight: '700', color: COLORS.text },
-  totalValue: { fontSize: 16, fontWeight: '800', color: COLORS.primary },
-  emptyBox: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 24,
-    alignItems: 'center',
-    gap: 10,
-  },
-  emptyTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text },
-  emptySubtitle: { fontSize: 13, color: COLORS.textMuted, textAlign: 'center' },
-  primaryBtn: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 10,
-    paddingVertical: 14,
-    paddingHorizontal: 18,
-    alignItems: 'center',
-  },
-  primaryBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
-  clearBtn: {
-    backgroundColor: COLORS.surfaceMuted,
-    borderRadius: 10,
-    paddingVertical: 11,
-    alignItems: 'center',
-  },
-  clearBtnText: { color: COLORS.danger, fontWeight: '600', fontSize: 14 },
-  disabled: { opacity: 0.45 },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.bg },
+    content: { padding: SPACING.lg, gap: SPACING.md, paddingBottom: SPACING.xxl },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: RADIUS.lg,
+      padding: SPACING.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: SPACING.sm,
+    },
+    headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    restaurant: { fontSize: 16, fontWeight: '700', color: colors.text, flex: 1, paddingRight: 8 },
+    rev: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.infoText,
+      backgroundColor: colors.infoSoft,
+      borderWidth: 1,
+      borderColor: colors.infoBorder,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: RADIUS.pill,
+      overflow: 'hidden',
+    },
+    flagDanger: { fontSize: 12, color: colors.dangerText, fontWeight: '600' },
+    itemRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingVertical: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    itemRowLast: {
+      borderBottomWidth: 0,
+      paddingBottom: 2,
+    },
+    itemInfo: { flex: 1, gap: 2 },
+    itemName: { fontSize: 14, fontWeight: '600', color: colors.text },
+    itemMeta: { fontSize: 12, color: colors.textMuted },
+    qtyControls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    qtyBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: RADIUS.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surfaceMuted,
+    },
+    qtyBtnText: { fontSize: 16, fontWeight: '700', color: colors.text },
+    qtyValue: { fontSize: 14, fontWeight: '700', color: colors.text, minWidth: 18, textAlign: 'center' },
+    lineTotal: { fontSize: 14, fontWeight: '600', color: colors.text, minWidth: 68, textAlign: 'right' },
+    sectionTitle: { fontSize: 14, fontWeight: '700', color: colors.text },
+    row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    muted: { fontSize: 13, color: colors.textMuted },
+    amount: { fontSize: 14, color: colors.text, fontVariant: ['tabular-nums'] },
+    divider: { height: 1, backgroundColor: colors.border, marginVertical: 4 },
+    totalLabel: { fontSize: 15, fontWeight: '700', color: colors.text },
+    totalValue: { fontSize: 16, fontWeight: '800', color: colors.primaryText, fontVariant: ['tabular-nums'] },
+    emptyBox: {
+      backgroundColor: colors.surface,
+      borderRadius: RADIUS.xl,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: SPACING.xxl + 4,
+      alignItems: 'center',
+      gap: 10,
+    },
+    emptyTitle: { fontSize: 18, fontWeight: '700', color: colors.text },
+    emptySubtitle: { fontSize: 13, color: colors.textMuted, textAlign: 'center', lineHeight: 19 },
+    primaryBtn: {
+      backgroundColor: colors.primary,
+      borderRadius: RADIUS.md,
+      paddingVertical: 14,
+      paddingHorizontal: 18,
+      alignItems: 'center',
+      marginTop: 4,
+    },
+    primaryBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 15 },
+    clearBtn: {
+      backgroundColor: colors.surfaceMuted,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: RADIUS.md,
+      paddingVertical: 12,
+      alignItems: 'center',
+    },
+    clearBtnText: { color: colors.dangerText, fontWeight: '600', fontSize: 14 },
+    pressed: { opacity: 0.85 },
+    disabled: { opacity: 0.45 },
+  });
+}

@@ -310,6 +310,7 @@ export class MockGraphQLServer {
     name: 'Asha Rao',
     diet: 'VEG',
     allergens: ['peanut'],
+    allergenProfileCompleted: true,
     city: 'Bengaluru',
     budgetPaise: 250000,
     approvalMode: 'EXPLICIT_APP',
@@ -498,11 +499,15 @@ export class MockGraphQLServer {
         return { signOut: true } as T;
       case 'UpdateProfile': {
         const input = (variables.input ?? {}) as UpdateProfileInput;
+        const hasAllergens = Array.isArray(input.allergens);
         this.user = {
           ...this.user,
           name: input.name ?? this.user.name,
           diet: input.diet ?? this.user.diet,
-          allergens: input.allergens ? input.allergens.map((a) => a.trim().toLowerCase()).filter(Boolean) : this.user.allergens,
+          allergens: hasAllergens
+            ? input.allergens!.map((a) => a.trim().toLowerCase()).filter(Boolean)
+            : this.user.allergens,
+          allergenProfileCompleted: hasAllergens ? true : this.user.allergenProfileCompleted,
           city: input.city ?? this.user.city,
           budgetPaise: input.budgetPaise === undefined ? this.user.budgetPaise : input.budgetPaise,
         };

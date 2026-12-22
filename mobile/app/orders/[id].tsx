@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import { formatEtaBasis, formatOrderStatus, formatPaise } from '../../src/domain/format.ts';
@@ -20,13 +21,15 @@ import {
 } from '../../src/errors/errorMap.ts';
 import type { CancelOrderResult, Order, OrderStatus } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
-import { COLORS } from '../../src/theme/colors.ts';
+import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
 
 const TIMELINE_STEPS: OrderStatus[] = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
 
 export default function OrderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { client, cache } = useApp();
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -112,7 +115,8 @@ export default function OrderDetailScreen() {
   if (loading && !order) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+        <ActivityIndicator size="large" color={colors.primaryText} />
+        <Text style={styles.loadingText}>Following your order…</Text>
       </View>
     );
   }
@@ -120,6 +124,7 @@ export default function OrderDetailScreen() {
   if (!order) {
     return (
       <View style={styles.center}>
+        <Ionicons name="receipt-outline" size={34} color={colors.textMuted} />
         <Text style={styles.meta}>Order not found.</Text>
       </View>
     );
@@ -131,7 +136,14 @@ export default function OrderDetailScreen() {
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadOrder(true)} />}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => loadOrder(true)}
+          tintColor={colors.primaryText}
+          colors={[colors.primary]}
+        />
+      }
     >
       {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
 
@@ -166,7 +178,7 @@ export default function OrderDetailScreen() {
         {order.items.map((item) => (
           <View key={item.dishId} style={styles.row}>
             <Text style={styles.itemText}>
-              {item.quantity} x {item.name}
+              {item.quantity} × {item.name}
             </Text>
             <Text style={styles.amount}>{formatPaise(item.lineTotalPaise)}</Text>
           </View>
@@ -180,47 +192,59 @@ export default function OrderDetailScreen() {
 
       {order.cancellable === true ? (
         <Pressable
-          style={[styles.cancelBtn, cancelling && styles.disabled]}
+          style={({ pressed }) => [
+            styles.cancelBtn,
+            cancelling && styles.disabled,
+            pressed && !cancelling && styles.pressed,
+          ]}
           disabled={cancelling}
           onPress={handleCancel}
         >
-          {cancelling ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.cancelBtnText}>Cancel Order</Text>}
+          {cancelling ? (
+            <ActivityIndicator color={colors.textInverse} />
+          ) : (
+            <Text style={styles.cancelBtnText}>Cancel Order</Text>
+          )}
         </Pressable>
       ) : null}
     </ScrollView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
-  content: { padding: 14, gap: 12 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
-    gap: 8,
-  },
-  restaurant: { fontSize: 18, fontWeight: '800', color: COLORS.text },
-  status: { fontSize: 15, fontWeight: '700', color: COLORS.primary },
-  meta: { fontSize: 13, color: COLORS.textMuted },
-  replayNotice: { fontSize: 12, color: COLORS.info, fontWeight: '600' },
-  sectionTitle: { fontSize: 15, fontWeight: '700', color: COLORS.text },
-  cancelledText: { fontSize: 14, fontWeight: '700', color: COLORS.danger },
-  stepRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: COLORS.border },
-  dotDone: { backgroundColor: COLORS.success },
-  stepText: { fontSize: 14, color: COLORS.textMuted },
-  stepTextDone: { color: COLORS.text, fontWeight: '700' },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  itemText: { fontSize: 14, color: COLORS.text, flex: 1, paddingRight: 8 },
-  amount: { fontSize: 14, color: COLORS.text },
-  divider: { height: 1, backgroundColor: COLORS.border, marginVertical: 4 },
-  totalLabel: { fontSize: 15, fontWeight: '700', color: COLORS.text },
-  totalValue: { fontSize: 16, fontWeight: '800', color: COLORS.primary },
-  cancelBtn: { backgroundColor: COLORS.danger, borderRadius: 10, paddingVertical: 14, alignItems: 'center' },
-  cancelBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
-  disabled: { opacity: 0.6 },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.bg },
+    content: { padding: SPACING.lg, gap: SPACING.md, paddingBottom: SPACING.xxl },
+    center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: SPACING.xxl, backgroundColor: colors.bg, gap: SPACING.sm },
+    loadingText: { fontSize: 14, color: colors.textMuted },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: RADIUS.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: SPACING.lg,
+      gap: SPACING.sm,
+    },
+    restaurant: { fontSize: 18, fontWeight: '800', color: colors.text },
+    status: { fontSize: 15, fontWeight: '700', color: colors.primaryText },
+    meta: { fontSize: 13, color: colors.textMuted },
+    replayNotice: { fontSize: 12, color: colors.infoText, fontWeight: '600' },
+    sectionTitle: { fontSize: 15, fontWeight: '700', color: colors.text },
+    cancelledText: { fontSize: 14, fontWeight: '700', color: colors.dangerText },
+    stepRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.borderStrong },
+    dotDone: { backgroundColor: colors.success },
+    stepText: { fontSize: 14, color: colors.textMuted },
+    stepTextDone: { color: colors.text, fontWeight: '700' },
+    row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    itemText: { fontSize: 14, color: colors.text, flex: 1, paddingRight: 8 },
+    amount: { fontSize: 14, color: colors.text, fontVariant: ['tabular-nums'] },
+    divider: { height: 1, backgroundColor: colors.border, marginVertical: 4 },
+    totalLabel: { fontSize: 15, fontWeight: '700', color: colors.text },
+    totalValue: { fontSize: 16, fontWeight: '800', color: colors.primaryText, fontVariant: ['tabular-nums'] },
+    cancelBtn: { backgroundColor: colors.danger, borderRadius: RADIUS.md, paddingVertical: 14, alignItems: 'center' },
+    cancelBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 15 },
+    pressed: { opacity: 0.85 },
+    disabled: { opacity: 0.6 },
+  });
+}
