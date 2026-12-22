@@ -13,7 +13,7 @@
 
 - **Decision:** Use **Render Free** for zero-cost / no-card deployment; pair with a **keep-warm ping hitting `/healthz`** every **4 minutes** during demos and the hidden evaluation window so both Render and Neon stay warm (Render sleeps at 15 min; Neon Free suspends at 5 min).
 - **SSE resilience:** `internal/agent/stream.go` already emits `: ping\n\n` keep-alives every 15s and cleans up goroutines on disconnect.
-- **DB-touching `/healthz`:** When `DATABASE_URL` is configured, `/healthz` performs a bounded (`2s`) `pool.Ping` check, returning `200 {"status":"ok","db":"ok"}` or `503 {"status":"degraded","db":"error"}` without leaking raw DB errors (in no-DB local runs it returns `200 {"status":"ok","db":"memory"}`). Note: switching `cmd/twiggyd` request handlers (`mcp`, `graphql`, `auth`, `eval/token`) from `MemoryStore` to `PostgresStore` on boot is a remaining pre-deploy code item (all Postgres repositories and tests are already implemented and green against `twiggy-test`).
+- **DB-touching `/healthz`:** When `DATABASE_URL` is configured, `/healthz` performs a bounded (`2s`) `pool.Ping` check, returning `200 {"status":"ok","db":"ok"}` or `503 {"status":"degraded","db":"error"}` without leaking raw DB errors (in no-DB local runs it returns `200 {"status":"ok","db":"memory"}`). All `cmd/twiggyd` request handlers (`/mcp`, `/graphql`, `/agent/stream`, `/api/eval/token`, `/api/auth/google`, `/api/me`) use `PostgresStore` when `DATABASE_URL` is set.
 
 ### Keep-Warm Plan (Demo & Eval Window)
 1. Configure an external uptime ping (e.g., cron-job.org / UptimeRobot free tier) to send `GET https://<render-host>/healthz` every **4 minutes** (keeps both Render `<15 min` and Neon `<5 min` warm).
@@ -87,3 +87,24 @@
    BASE_URL="https://<your-service>.onrender.com" bash scripts/smoke_live.sh
    ```
 7. Enable the 4-minute `/healthz` uptime ping during demo/evaluation windows; pause afterward to save Neon CU-hours.
+
+## 6. Build Installable Android APK Against Live Render URL (EAS Cloud Build)
+
+No LAN IP, no cleartext HTTP, no local Android SDK required (free tier: 15 Android builds/month, 45-min cap, low-priority queue):
+
+```powershell
+cd mobile
+
+# 1. Log in to your Expo account (interactive)
+npx eas login
+
+# 2. Point the preview APK strictly at your HTTPS Render backend (never a LAN IP)
+$env:EXPO_PUBLIC_API_URL = "https://<your-service>.onrender.com"
+$env:EXPO_PUBLIC_MCP_URL = "https://<your-service>.onrender.com/mcp"
+$env:EXPO_PUBLIC_USE_MOCK = "false"
+
+# 3. Build the installable preview APK
+npx eas build --platform android --profile preview
+```
+
+Alternatively, store `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_MCP_URL` as EAS environment variables (`npx eas env:create --name EXPO_PUBLIC_API_URL --value https://<your-service>.onrender.com --environment preview`) so they never sit in git. Verify the downloaded `.apk` checksum with `Get-FileHash <app.apk> -Algorithm SHA256` before installing via `adb install <app.apk>` or direct phone download.

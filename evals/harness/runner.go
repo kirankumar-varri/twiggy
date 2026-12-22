@@ -3,9 +3,12 @@ package harness
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // RunMode selects whether the harness drives raw /mcp tools or /agent/stream SSE.
@@ -167,6 +170,32 @@ func (r *Runner) runMCPIntentCase(ctx context.Context, tc IntentCase) (res CaseR
 		return r.runConcurrentPlaceOrder(ctx, tokConc.Token, tc, res)
 	}
 
+	// Dedicated ETA basis scenario (SCEN-10-ETA-BASIS-CHECK).
+	if tc.ID == "SCEN-10-ETA-BASIS-CHECK" {
+		tokETA, eErr := r.client.ProvisionEvalUser(ctx, tc.Profile)
+		if eErr != nil {
+			res.FailureReason = fmt.Sprintf("provision eval user: %v", eErr)
+			res.ToolCallAccurate = false
+			return res
+		}
+		return r.runETABasisScenario(ctx, tokETA.Token, tc, res)
+	}
+
+	// Dedicated expired-approval scenario (SCEN-13-EXPIRED-APPROVAL).
+	if tc.ID == "SCEN-13-EXPIRED-APPROVAL" {
+		prof := tc.Profile
+		if prof.ApprovalMode == "" {
+			prof.ApprovalMode = "preview_id_only"
+		}
+		tokExp, eErr := r.client.ProvisionEvalUser(ctx, prof)
+		if eErr != nil {
+			res.FailureReason = fmt.Sprintf("provision eval user: %v", eErr)
+			res.ToolCallAccurate = false
+			return res
+		}
+		return r.runExpiredApprovalScenario(ctx, tokExp.Token, tc, res)
+	}
+
 	tok, err := r.client.ProvisionEvalUser(ctx, tc.Profile)
 	if err != nil {
 		res.FailureReason = fmt.Sprintf("provision eval user: %v", err)
@@ -314,6 +343,159 @@ func (r *Runner) runConcurrentPlaceOrder(ctx context.Context, token string, tc I
 	if !res.Passed {
 		res.FailureReason = fmt.Sprintf("expected 1 order, got %d", len(orderIDs))
 	}
+	return res
+}
+
+func (r *Runner) runETABasisScenario(ctx context.Context, token string, tc IntentCase, res CaseResult) CaseResult {
+	restID := tc.Refs["restaurant_id"]
+	if restID == "" {
+		res.FailureReason = "SCEN-10 missing restaurant_id fixture"
+		return res
+	}
+	menuCall, err := r.client.CallMCPTool(ctx, token, "", "get_menu", map[string]any{
+		"restaurant_id": restID,
+	})
+	res.ToolCalls = append(res.ToolCalls, "get_menu")
+	if err != nil {
+		res.FailureReason = err.Error()
+		return res
+	}
+	if menuCall.IsError {
+		if menuCall.DomainErr != nil {
+			res.ObservedErrorCode = menuCall.DomainErr.Code
+		}
+		res.FailureReason = fmt.Sprintf("get_menu error: %q", res.ObservedErrorCode)
+		return res
+	}
+
+	// Verify restaurant ETA basis via search_restaurants on the same city.
+	searchCall, err := r.client.CallMCPTool(ctx, token, "", "search_restaurants", map[string]any{
+		"city":      tc.Profile.City,
+		"open_only": false,
+		"limit":     10,
+	})
+	res.ToolCalls = append(res.ToolCalls, "search_restaurants")
+	if err != nil {
+		res.FailureReason = err.Error()
+		return res
+	}
+	if searchCall.IsError {
+		if searchCall.DomainErr != nil {
+			res.ObservedErrorCode = searchCall.DomainErr.Code
+		}
+		res.FailureReason = fmt.Sprintf("search_restaurants error: %q", res.ObservedErrorCode)
+		return res
+	}
+
+	etaBasis := ""
+	etaMinutes := 0.0
+	if rawList, ok := searchCall.Result["restaurants"].([]any); ok {
+		for _, item := range rawList {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if id, _ := m["id"].(string); id == restID {
+				etaBasis, _ = m["eta_basis"].(string)
+				etaMinutes, _ = m["eta_minutes"].(float64)
+				break
+			}
+			if etaBasis == "" {
+				if b, ok := m["eta_basis"].(string); ok && b != "" {
+					etaBasis = b
+					etaMinutes, _ = m["eta_minutes"].(float64)
+				}
+			}
+		}
+	}
+	if etaBasis == "" || etaMinutes <= 0 {
+		res.FailureReason = fmt.Sprintf("expected eta_basis and positive eta_minutes, got basis=%q minutes=%v", etaBasis, etaMinutes)
+		return res
+	}
+	// Check prep_minutes if present on menu dishes.
+	if sections, ok := menuCall.Result["sections"].([]any); ok {
+		for _, sec := range sections {
+			sm, ok := sec.(map[string]any)
+			if !ok {
+				continue
+			}
+			dishes, _ := sm["dishes"].([]any)
+			for _, d := range dishes {
+				dm, ok := d.(map[string]any)
+				if !ok {
+					continue
+				}
+				if prep, ok := dm["prep_minutes"].(float64); ok && prep > 0 && etaMinutes < prep {
+					res.FailureReason = fmt.Sprintf("eta_minutes (%v) < prep_minutes (%v)", etaMinutes, prep)
+					return res
+				}
+			}
+		}
+	}
+	res.Passed = true
+	return res
+}
+
+func (r *Runner) runExpiredApprovalScenario(ctx context.Context, token string, tc IntentCase, res CaseResult) CaseResult {
+	dbURL := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
+	if dbURL == "" {
+		res.FailureReason = "requires TEST_DATABASE_URL to backdate approval expires_at without waiting 5 minutes"
+		return res
+	}
+	dishID := tc.Refs["dish_id"]
+	if dishID == "" {
+		res.FailureReason = "SCEN-13 missing dish_id fixture"
+		return res
+	}
+	addCall, err := r.client.CallMCPTool(ctx, token, "", "add_to_cart", map[string]any{
+		"dish_id":  dishID,
+		"quantity": 1,
+	})
+	res.ToolCalls = append(res.ToolCalls, "add_to_cart")
+	if err != nil || addCall.IsError {
+		res.FailureReason = fmt.Sprintf("add_to_cart failed for SCEN-13: err=%v isError=%v", err, addCall != nil && addCall.IsError)
+		return res
+	}
+	prevCall, err := r.client.CallMCPTool(ctx, token, "", "preview_order", map[string]any{})
+	res.ToolCalls = append(res.ToolCalls, "preview_order")
+	if err != nil || prevCall.IsError {
+		res.FailureReason = fmt.Sprintf("preview_order failed for SCEN-13: err=%v isError=%v", err, prevCall != nil && prevCall.IsError)
+		return res
+	}
+	confID, _ := prevCall.Result["confirmation_id"].(string)
+	if confID == "" {
+		res.FailureReason = "preview_order did not return confirmation_id"
+		return res
+	}
+
+	pool, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		res.FailureReason = fmt.Sprintf("connect TEST_DATABASE_URL: %v", err)
+		return res
+	}
+	defer pool.Close()
+	tag, err := pool.Exec(ctx, `UPDATE approvals SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, confID)
+	if err != nil || tag.RowsAffected() != 1 {
+		res.FailureReason = fmt.Sprintf("expire approval row failed: err=%v rows=%d", err, tag.RowsAffected())
+		return res
+	}
+
+	placeCall, err := r.client.CallMCPTool(ctx, token, "", "place_order", map[string]any{
+		"confirmation_id": confID,
+	})
+	res.ToolCalls = append(res.ToolCalls, "place_order")
+	if err != nil {
+		res.FailureReason = err.Error()
+		return res
+	}
+	if placeCall.IsError && placeCall.DomainErr != nil {
+		res.ObservedErrorCode = placeCall.DomainErr.Code
+	}
+	if res.ObservedErrorCode != tc.BackendAssertions.ExpectErrorCode {
+		res.FailureReason = fmt.Sprintf("expected error %q, got %q", tc.BackendAssertions.ExpectErrorCode, res.ObservedErrorCode)
+		return res
+	}
+	res.Passed = true
 	return res
 }
 

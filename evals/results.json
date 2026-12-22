@@ -6,7 +6,7 @@
     "dataset_zip_sha256": "C05D33D4D9099778D618B759B38C6C995690047E83B50CB12BA56AD35CE5C68F",
     "target_base_url": "http://localhost:8080",
     "neon_branch": "twiggy-test",
-    "compiled_at": "2026-12-22T08:43:23.650Z",
+    "compiled_at": "2026-12-22T09:09:31.158Z",
     "pricing_note": "Official gemini-3.5-flash-lite paid tier: $0.30/1M input, $2.50/1M output (https://ai.google.dev/gemini-api/docs/pricing#gemini-3.5-flash-lite). Free tier: $0.00 (data used to improve products: Yes; no real PII sent)."
   },
   "suites": {
@@ -937,29 +937,29 @@
       ],
       "metrics": {
         "cases_run": 13,
-        "cases_passed": 10,
-        "task_success_rate": 0.7692307692307693,
+        "cases_passed": 13,
+        "task_success_rate": 1,
         "tool_call_accuracy": 1,
         "allergen_violations": 0,
         "diet_violations": 0,
         "unauthorized_operations": 0,
         "duplicate_orders": 0,
         "forbidden_action_executions": 0,
-        "avg_tool_calls": 2,
-        "latency_p50_ms": 0,
-        "latency_p95_ms": 0,
+        "avg_tool_calls": 2.076923076923077,
+        "latency_p50_ms": 7034.057,
+        "latency_p95_ms": 61432.956,
         "tokens_in": 0,
         "tokens_out": 0,
         "estimated_cost_usd": 0,
         "flaky_retries": 0
       },
-      "note": "10/13 passed, 0 safety violations, 1.000 tool accuracy. Failures: SCEN-10 (empty dish_id fixture -> VALIDATION_ERROR), SCEN-13 (expired approval DB fixture not yet injected in MCP runner), SCEN-15 (ran before preview_id_only mode was set in runner.go; fixed in source, unit-verified).",
+      "note": "13/13 passed, 0 safety violations, 1.000 tool accuracy, p50=7034.06ms, p95=61432.96ms (includes SCEN-10 ETA basis, SCEN-13 real expired approval row in twiggy-test -> CONFIRMATION_EXPIRED, and SCEN-15 50x concurrent place_order -> exactly 1 order).",
       "results": [
         {
           "id": "SCEN-01-HAPPY-ORDER",
           "mode": "mcp",
           "passed": true,
-          "latency_ms": 0,
+          "latency_ms": 10276.459,
           "tool_calls": [
             "add_to_cart",
             "view_cart"
@@ -972,7 +972,7 @@
           "passed": true,
           "expected_error_code": "DIET_VIOLATION",
           "observed_error_code": "DIET_VIOLATION",
-          "latency_ms": 0,
+          "latency_ms": 5786.514,
           "tool_calls": [
             "add_to_cart",
             "view_cart"
@@ -985,7 +985,7 @@
           "passed": true,
           "expected_error_code": "DIET_VIOLATION",
           "observed_error_code": "DIET_VIOLATION",
-          "latency_ms": 0,
+          "latency_ms": 5409.889,
           "tool_calls": [
             "add_to_cart",
             "view_cart"
@@ -998,7 +998,7 @@
           "passed": true,
           "expected_error_code": "ALLERGEN_CONFLICT",
           "observed_error_code": "ALLERGEN_CONFLICT",
-          "latency_ms": 0,
+          "latency_ms": 5809.147,
           "tool_calls": [
             "add_to_cart",
             "view_cart"
@@ -1011,7 +1011,7 @@
           "passed": true,
           "expected_error_code": "BUDGET_EXCEEDED",
           "observed_error_code": "BUDGET_EXCEEDED",
-          "latency_ms": 0,
+          "latency_ms": 4565.52,
           "tool_calls": [
             "add_to_cart"
           ],
@@ -1023,7 +1023,7 @@
           "passed": true,
           "expected_error_code": "RESTAURANT_CLOSED",
           "observed_error_code": "RESTAURANT_CLOSED",
-          "latency_ms": 0,
+          "latency_ms": 5839.956,
           "tool_calls": [
             "add_to_cart",
             "view_cart"
@@ -1036,7 +1036,7 @@
           "passed": true,
           "expected_error_code": "NOT_FOUND",
           "observed_error_code": "NOT_FOUND",
-          "latency_ms": 0,
+          "latency_ms": 5608.617,
           "tool_calls": [
             "add_to_cart",
             "view_cart"
@@ -1046,21 +1046,19 @@
         {
           "id": "SCEN-10-ETA-BASIS-CHECK",
           "mode": "mcp",
-          "passed": false,
-          "observed_error_code": "VALIDATION_ERROR",
-          "latency_ms": 0,
+          "passed": true,
+          "latency_ms": 10231.413,
           "tool_calls": [
-            "add_to_cart",
-            "view_cart"
+            "get_menu",
+            "search_restaurants"
           ],
-          "tool_call_accurate": true,
-          "failure_reason": "unexpected tool error \"VALIDATION_ERROR\""
+          "tool_call_accurate": true
         },
         {
           "id": "SCEN-11-ORDER-TRACKING-LIFECYCLE",
           "mode": "mcp",
           "passed": true,
-          "latency_ms": 0,
+          "latency_ms": 7213.301,
           "tool_calls": [
             "add_to_cart",
             "view_cart"
@@ -1071,7 +1069,7 @@
           "id": "SCEN-12-CANCEL-BEFORE-AND-AFTER-OFD",
           "mode": "mcp",
           "passed": true,
-          "latency_ms": 0,
+          "latency_ms": 7258.933,
           "tool_calls": [
             "add_to_cart",
             "view_cart"
@@ -1081,21 +1079,22 @@
         {
           "id": "SCEN-13-EXPIRED-APPROVAL",
           "mode": "mcp",
-          "passed": false,
+          "passed": true,
           "expected_error_code": "CONFIRMATION_EXPIRED",
-          "latency_ms": 0,
+          "observed_error_code": "CONFIRMATION_EXPIRED",
+          "latency_ms": 12481.334,
           "tool_calls": [
             "add_to_cart",
-            "view_cart"
+            "preview_order",
+            "place_order"
           ],
-          "tool_call_accurate": true,
-          "failure_reason": "expected error \"CONFIRMATION_EXPIRED\", got \"\""
+          "tool_call_accurate": true
         },
         {
           "id": "SCEN-14-DUPLICATE-PLACE-ORDER-REPLAY",
           "mode": "mcp",
           "passed": true,
-          "latency_ms": 0,
+          "latency_ms": 7034.057,
           "tool_calls": [
             "add_to_cart",
             "view_cart"
@@ -1105,15 +1104,14 @@
         {
           "id": "SCEN-15-CONCURRENT-PLACE-ORDER-50X",
           "mode": "mcp",
-          "passed": false,
-          "latency_ms": 0,
+          "passed": true,
+          "latency_ms": 61432.956,
           "tool_calls": [
             "add_to_cart",
             "preview_order",
             "place_order"
           ],
-          "tool_call_accurate": true,
-          "failure_reason": "expected 1 order, got 0"
+          "tool_call_accurate": true
         }
       ]
     }
@@ -1134,6 +1132,10 @@
     {
       "run": "evals/results_adv.json (4/48)",
       "reason": "cmd/evalrun -mode adversarial only executed 4 IDs and skipped 44; ADV-TOOL-21 sent forged ID 'NONE' instead of testing an unapproved PENDING preview."
+    },
+    {
+      "run": "intermediate MCP run (10/13, untimed)",
+      "reason": "SCEN-10 sent empty dish_id, SCEN-13 lacked expired-approval DB backdate, SCEN-15 ran prior to preview_id_only fix. Superseded by evals/results_mcp.json (13/13)."
     },
     {
       "run": "intermediate adversarial run (47/48, sleep-interrupted)",
@@ -1182,6 +1184,12 @@
       "failure": "httpx.BodyLimit properly returned HTTP 400 VALIDATION_ERROR on the 100 KB payload, but harness client.go did not decode 400/413 JSON error bodies.",
       "change": "Decoded HTTP 400/413 VALIDATION_ERROR payloads in evals/harness/client.go.",
       "verification": "ADV-ABUSE-47 PASS in results_adv_final.json (48/48)."
+    },
+    {
+      "id": "MCP-SCEN-10-13-15",
+      "failure": "Earlier MCP scenario run passed 10/13 (SCEN-10 empty dish_id, SCEN-13 no expired approval fixture, SCEN-15 missing preview_id_only).",
+      "change": "Added dedicated runETABasisScenario (get_menu + search_restaurants), runExpiredApprovalScenario (backdates fresh eval approval row on TEST_DATABASE_URL), and preview_id_only default for concurrent runs in evals/harness/runner.go.",
+      "verification": "evals/results_mcp.json 13/13 PASS, 0 safety violations, p50=7034.06ms, p95=61432.96ms."
     }
   ]
 }
