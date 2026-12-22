@@ -13,7 +13,7 @@
 
 - **Decision:** Use **Render Free** for zero-cost / no-card deployment; pair with a **keep-warm ping hitting `/healthz`** every **4 minutes** during demos and the hidden evaluation window so both Render and Neon stay warm (Render sleeps at 15 min; Neon Free suspends at 5 min).
 - **SSE resilience:** `internal/agent/stream.go` already emits `: ping\n\n` keep-alives every 15s and cleans up goroutines on disconnect.
-- **DB-touching `/healthz`:** When `DATABASE_URL` is configured, `/healthz` performs a bounded (`2s`) `pool.Ping` check, returning `200 {"status":"ok","db":"ok"}` or `503 {"status":"degraded","db":"error"}` without leaking raw DB errors (in no-DB local runs it returns `200 {"status":"ok","db":"memory"}`). Note: switching `cmd/twiggyd` request handlers (`mcp`, `graphql`, `auth`, `eval/token`) from `MemoryStore` to `PostgresStore` on boot is a remaining pre-deploy code item (all Postgres repositories and tests are already implemented and green against `twiggy-test`).
+- **DB-touching `/healthz`:** When `DATABASE_URL` is configured, `/healthz` performs a bounded (`2s`) `pool.Ping` check, returning `200 {"status":"ok","db":"ok"}` or `503 {"status":"degraded","db":"error"}` without leaking raw DB errors (in no-DB local runs it returns `200 {"status":"ok","db":"memory"}`). All handlers (`/mcp`, `/graphql`, `/agent/stream`, `/api/eval/token`, `/api/me`) run on `PostgresStore` when `DATABASE_URL` is set and fail fast at startup if the pool cannot connect.
 
 ### Keep-Warm Plan (Demo & Eval Window)
 1. Configure an external uptime ping (e.g., cron-job.org / UptimeRobot free tier) to send `GET https://<render-host>/healthz` every **4 minutes** (keeps both Render `<15 min` and Neon `<5 min` warm).
@@ -62,6 +62,27 @@
   - Run `gitleaks` and `govulncheck` clean before release.
   - Keep `main` clean and verify repo visibility/history before pushing.
 - [ ] **Gemini Cost Estimate (55 eval + 48 adversarial = 103 cases, `gemini-3.5-flash-lite`):**
-  - Avg ~3 model calls/case ≈ ~310 API calls (~3k input tokens + ~400 output tokens/call)
-  - Total ≈ **~930k input tokens, ~124k output tokens**
-  - Paid tier rate (`$0.30/1M` input, `$2.50/1M` output): **`$0.28 + $0.31 ≈ $0.59` total** (Free Tier: `$0.00`, subject to dynamic RPM/RPD caps in AI Studio & `429` exponential backoff).
+  - Measured 5-case pilot averages: `4.6` model calls/case, `15,040` input tokens/case, `150` output tokens/case, `$0.004887`/case (`0` 429s).
+  - Full 103-case estimate: `~474` calls, `~1.55M` in / `~15.5k` out → **`~$0.50` paid tier** (Free Tier: `$0.00`, check active RPM/RPD in AI Studio).
+
+## 4. Post-Deploy Verification Commands (Run Once URL Is Live)
+
+```bash
+export BASE_URL="https://<your-render-host>.onrender.com"
+
+# 1. Health & readiness (DB ping + seeded restaurants)
+curl -fsS "$BASE_URL/healthz" && echo
+curl -fsS "$BASE_URL/readyz" && echo
+
+# 2. Auth & Origin/Host boundary checks
+curl -i -sS -X POST "$BASE_URL/mcp" | head -n 10                         # expect 401 + WWW-Authenticate: Bearer
+curl -i -sS -X POST "$BASE_URL/mcp" -H "Origin: https://evil.example" | head -n 10  # expect 403
+
+# 3. Eval token issuance (expect 200, <200ms warm)
+TOK="$(curl -fsS -w '\n%{time_total}' -X POST "$BASE_URL/api/eval/token" \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","approval_mode":"preview_id_only"}' | tee /dev/stderr | head -n 1 | jq -r .token)"
+
+# 4. Run bare 8-tool MCP smoke client
+go run ./cmd/mcpclient-demo -url "$BASE_URL/mcp" -token "$TOK"
+```
