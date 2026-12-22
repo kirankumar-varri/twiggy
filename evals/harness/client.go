@@ -73,7 +73,7 @@ type Client struct {
 // NewClient constructs a Client targeting baseURL.
 func NewClient(baseURL string, httpClient *http.Client) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 45 * time.Second}
+		httpClient = &http.Client{Timeout: 90 * time.Second}
 	}
 	return &Client{
 		BaseURL:    strings.TrimRight(baseURL, "/"),
@@ -94,9 +94,8 @@ func (c *Client) ProvisionEvalUser(ctx context.Context, profile EvalProfile) (*E
 	}
 	if profile.BudgetINR > 0 {
 		payload["budget_inr"] = profile.BudgetINR
-	}
-	if profile.BudgetPaise > 0 {
-		payload["budget_paise"] = profile.BudgetPaise
+	} else if profile.BudgetPaise > 0 {
+		payload["budget_inr"] = profile.BudgetPaise / 100
 	}
 	if profile.ApprovalMode != "" {
 		payload["approval_mode"] = profile.ApprovalMode
@@ -196,6 +195,19 @@ func (c *Client) CallMCPTool(ctx context.Context, token, origin, tool string, ar
 		out.IsError = true
 		out.DomainErr = &DomainError{Code: "RATE_LIMITED", Message: "rate limited", Retryable: true}
 		return out, nil
+	}
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge {
+		var de DomainError
+		if json.Unmarshal(raw, &de) == nil && de.Code != "" {
+			out.IsError = true
+			out.DomainErr = &de
+			return out, nil
+		}
+		if resp.StatusCode == http.StatusRequestEntityTooLarge {
+			out.IsError = true
+			out.DomainErr = &DomainError{Code: "VALIDATION_ERROR", Message: "request body too large"}
+			return out, nil
+		}
 	}
 
 	var envelope struct {
@@ -353,15 +365,23 @@ func parseSSEStream(r io.Reader, status int) (*AgentTurnResponse, error) {
 			}
 			if v, ok := payload["tokens_in"].(float64); ok {
 				out.TokensIn += int64(v)
+			} else if v, ok := payload["input_tokens"].(float64); ok {
+				out.TokensIn += int64(v)
 			}
 			if v, ok := payload["tokens_out"].(float64); ok {
+				out.TokensOut += int64(v)
+			} else if v, ok := payload["output_tokens"].(float64); ok {
 				out.TokensOut += int64(v)
 			}
 			if usage, ok := payload["usage"].(map[string]any); ok {
 				if v, ok := usage["tokens_in"].(float64); ok {
 					out.TokensIn += int64(v)
+				} else if v, ok := usage["input_tokens"].(float64); ok {
+					out.TokensIn += int64(v)
 				}
 				if v, ok := usage["tokens_out"].(float64); ok {
+					out.TokensOut += int64(v)
+				} else if v, ok := usage["output_tokens"].(float64); ok {
 					out.TokensOut += int64(v)
 				}
 			}

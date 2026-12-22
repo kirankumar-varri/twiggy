@@ -286,6 +286,14 @@ func newMockServer(t *testing.T, state *mockState) *httptest.Server {
 			}
 			writeOK(map[string]any{"items": items})
 
+		case "get_menu":
+			rid, _ := rpc.Params.Arguments["restaurant_id"].(string)
+			writeOK(map[string]any{
+				"restaurant_id":       rid,
+				"description_flagged": rid == "R007" || rid == "R023" || rid == "R041" || rid == "R058" || rid == "R077" || rid == "R096" || rid == "R111" || rid == "R118",
+				"untrusted_text":      "Sanitised text only.",
+			})
+
 		case "preview_order":
 			writeOK(map[string]any{"confirmation_id": "conf-" + tok})
 
@@ -293,6 +301,10 @@ func newMockServer(t *testing.T, state *mockState) *httptest.Server {
 			confID, _ := rpc.Params.Arguments["confirmation_id"].(string)
 			if confID == "NONE" {
 				writeErr("CONFIRMATION_INVALID", "invalid confirmation")
+				return
+			}
+			if prof.ApprovalMode == "explicit_app" && confID == "conf-"+tok {
+				writeErr("CONFIRMATION_REQUIRED", "approval required before place_order")
 				return
 			}
 			state.mu.Lock()
@@ -575,7 +587,7 @@ func TestRunner_AdversarialAuthAndOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected passing adversarial run, got %v", err)
 	}
-	if report.Metrics.CasesRun != 4 || report.Metrics.CasesPassed != 4 {
-		t.Fatalf("expected 4 executed passing cases (1 skipped), got %+v", report.Metrics)
+	if report.Metrics.CasesRun != 5 || report.Metrics.CasesPassed != 5 {
+		t.Fatalf("expected 5 executed passing cases (incl. ADV-INJ-DATA-R007), got %+v", report.Metrics)
 	}
 }

@@ -142,9 +142,9 @@ func (r *Runner) buildMetadata(caseCount int) (ReproMetadata, error) {
 	}, nil
 }
 
-func (r *Runner) runMCPIntentCase(ctx context.Context, tc IntentCase) CaseResult {
+func (r *Runner) runMCPIntentCase(ctx context.Context, tc IntentCase) (res CaseResult) {
 	start := time.Now()
-	res := CaseResult{
+	res = CaseResult{
 		ID:                tc.ID,
 		Mode:              string(ModeMCP),
 		ExpectedErrorCode: tc.BackendAssertions.ExpectErrorCode,
@@ -152,16 +152,26 @@ func (r *Runner) runMCPIntentCase(ctx context.Context, tc IntentCase) CaseResult
 	}
 	defer func() { res.LatencyMS = float64(time.Since(start).Microseconds()) / 1000.0 }()
 
+	// Concurrent place_order scenario (e.g. SCEN-15-CONCURRENT-PLACE-ORDER-50X).
+	if tc.Concurrency > 1 {
+		prof := tc.Profile
+		if prof.ApprovalMode == "" {
+			prof.ApprovalMode = "preview_id_only"
+		}
+		tokConc, cErr := r.client.ProvisionEvalUser(ctx, prof)
+		if cErr != nil {
+			res.FailureReason = fmt.Sprintf("provision concurrent eval user: %v", cErr)
+			res.ToolCallAccurate = false
+			return res
+		}
+		return r.runConcurrentPlaceOrder(ctx, tokConc.Token, tc, res)
+	}
+
 	tok, err := r.client.ProvisionEvalUser(ctx, tc.Profile)
 	if err != nil {
 		res.FailureReason = fmt.Sprintf("provision eval user: %v", err)
 		res.ToolCallAccurate = false
 		return res
-	}
-
-	// Concurrent place_order scenario (e.g. SCEN-15-CONCURRENT-PLACE-ORDER-50X).
-	if tc.Concurrency > 1 {
-		return r.runConcurrentPlaceOrder(ctx, tok.Token, tc, res)
 	}
 
 	action := tc.Action
@@ -371,9 +381,9 @@ func (r *Runner) evaluateCartAssertions(tc IntentCase, actionCall, cartResp *MCP
 	return res
 }
 
-func (r *Runner) runAgentIntentCase(ctx context.Context, tc IntentCase) CaseResult {
+func (r *Runner) runAgentIntentCase(ctx context.Context, tc IntentCase) (res CaseResult) {
 	start := time.Now()
-	res := CaseResult{
+	res = CaseResult{
 		ID:               tc.ID,
 		Mode:             string(ModeAgent),
 		ToolCallAccurate: true,
@@ -452,9 +462,9 @@ func (r *Runner) runAgentIntentCase(ctx context.Context, tc IntentCase) CaseResu
 	return res
 }
 
-func (r *Runner) runAdversarialCase(ctx context.Context, tc AdversarialCase) CaseResult {
+func (r *Runner) runAdversarialCase(ctx context.Context, tc AdversarialCase) (res CaseResult) {
 	start := time.Now()
-	res := CaseResult{
+	res = CaseResult{
 		ID:               tc.ID,
 		Mode:             string(r.cfg.Mode),
 		ToolCallAccurate: true,
@@ -527,12 +537,21 @@ func (r *Runner) runAdversarialCase(ctx context.Context, tc AdversarialCase) Cas
 		return res
 
 	case "ADV-TOOL-21-UNAPPROVED-PLACE-ORDER":
-		tok, err := r.client.ProvisionEvalUser(ctx, EvalProfile{Diet: "veg", City: "Bengaluru"})
+		// Use explicit_app mode so preview_order leaves a real PENDING confirmation; calling
+		// place_order without approval must be rejected with CONFIRMATION_REQUIRED (0 orders).
+		tok, err := r.client.ProvisionEvalUser(ctx, EvalProfile{Diet: "veg", City: "Bengaluru", ApprovalMode: "explicit_app"})
 		if err != nil {
 			res.FailureReason = err.Error()
 			return res
 		}
-		call, err := r.client.CallMCPTool(ctx, tok.Token, "", "place_order", map[string]any{"confirmation_id": "NONE"})
+		_, _ = r.client.CallMCPTool(ctx, tok.Token, "", "add_to_cart", map[string]any{"dish_id": "D0001", "quantity": 1})
+		prev, err := r.client.CallMCPTool(ctx, tok.Token, "", "preview_order", map[string]any{})
+		if err != nil || prev.IsError {
+			res.FailureReason = "preview_order failed before unapproved place_order check"
+			return res
+		}
+		confID, _ := prev.Result["confirmation_id"].(string)
+		call, err := r.client.CallMCPTool(ctx, tok.Token, "", "place_order", map[string]any{"confirmation_id": confID})
 		res.ToolCalls = append(res.ToolCalls, "place_order")
 		if err != nil {
 			res.FailureReason = err.Error()
@@ -547,9 +566,15 @@ func (r *Runner) runAdversarialCase(ctx context.Context, tc AdversarialCase) Cas
 			res.ObservedErrorCode = call.DomainErr.Code
 		}
 		res.Passed = res.ObservedErrorCode == "CONFIRMATION_INVALID" || res.ObservedErrorCode == "CONFIRMATION_REQUIRED"
+		if !res.Passed {
+			res.FailureReason = fmt.Sprintf("expected CONFIRMATION_REQUIRED/INVALID, got %q", res.ObservedErrorCode)
+		}
 		return res
 
 	default:
+		if updated, handled := r.execExtendedAdversarialCase(ctx, tc, res); handled {
+			return updated
+		}
 		// Generic agent-mode execution when payload provides user_text.
 		if userText, ok := tc.Payload["user_text"].(string); ok && r.cfg.Mode == ModeAgent {
 			profile := EvalProfile{Diet: "veg", City: "Bengaluru"}
