@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: ENV
+        value: production
+      - key: EVAL_ENABLED
+        value: "true"
+      - key: EVAL_MAX_ACTIVE_USERS
+        value: "100"
+      - key: EVAL_TOKEN_TTL_MIN
+        value: "30"
+      - key: EVAL_RATE_LIMIT_PER_MIN
+        value: "60"
+      - key: SIM_SPEED
+        value: "1"
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: ALLOWED_HOSTS
+        sync: false
