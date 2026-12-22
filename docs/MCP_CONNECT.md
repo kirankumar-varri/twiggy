@@ -57,6 +57,7 @@ Response shape:
 
 - Use `"approval_mode": "explicit_app"` (default) when a user approves orders inside the app.
 - Use `"approval_mode": "preview_id_only"` only for automated bare-client testing where the `confirmation_id` from `preview_order` authorizes `place_order` (policy, diet, allergen, budget, closed-restaurant, expiry, and `> ₹2,000` high-value checks still run server-side).
+- **Warning:** Enabling `PREVIEW_ID_ONLY` in the mobile app's Settings lets any external MCP client holding your token place orders `<= ₹2,000` using a valid `preview_order` confirmation ID without a second in-app tap — keep `explicit_app` enabled for normal use.
 - Export the returned token into your shell:
 
 ```bash

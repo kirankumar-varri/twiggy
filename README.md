@@ -59,7 +59,9 @@ curl -fsS -X POST https://twiggy-genie-f6t4.onrender.com/api/eval/token \
 
 ## Connect MCP Clients (Inspector, Claude Desktop, Cursor)
 
-See [docs/MCP_CONNECT.md](docs/MCP_CONNECT.md) for the live copy-paste quick-start and troubleshooting guide, or [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) for local and in-process Go SDK setup.
+See [docs/MCP_CONNECT.md](docs/MCP_CONNECT.md) for the live copy-paste quick-start and troubleshooting guide, or [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) for local and in-process Go SDK setup. *(Interactive OAuth 2.1 for browser-based custom connectors is deferred as future work — see [docs/OAUTH_FUTURE_WORK.md](docs/OAUTH_FUTURE_WORK.md).)*
+
+> **Approval warning:** Keep the default `explicit_app` mode for normal use — enabling `PREVIEW_ID_ONLY` lets an external MCP client holding your token place orders `<= ₹2,000` using a valid `preview_order` confirmation ID without a second in-app tap.
 
 - **MCP Inspector**: connect via Streamable HTTP to `https://twiggy-genie-f6t4.onrender.com/mcp` with header `Authorization: Bearer <token>`.
 - **Cursor / remote HTTP MCP config**:
