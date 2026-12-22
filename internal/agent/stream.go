@@ -60,6 +60,16 @@ func (h *SSEHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session_id is required", http.StatusBadRequest)
 		return
 	}
+	if req.AppApproval != nil {
+		rawTok := ""
+		if hdr := r.Header.Get("Authorization"); len(hdr) > 7 && strings.EqualFold(hdr[:7], "Bearer ") {
+			rawTok = strings.TrimSpace(hdr[7:])
+		}
+		if rawTok != "" && !strings.HasPrefix(rawTok, "twg_ses_") {
+			http.Error(w, "app_approval requires an interactive app session", http.StatusForbidden)
+			return
+		}
+	}
 	if req.AppApproval == nil && strings.TrimSpace(req.Message) == "" {
 		http.Error(w, "message is required", http.StatusBadRequest)
 		return
@@ -137,7 +147,7 @@ func (h *SSEHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		UserID:      userID,
 		SessionID:   req.SessionID,
 		Message:     req.Message,
-		Profile:     req.Profile,
+		// Never trust client-supplied Profile on /agent/stream; authoritative profile is fetched server-side.
 		AppApproval: req.AppApproval,
 	}, emit)
 }

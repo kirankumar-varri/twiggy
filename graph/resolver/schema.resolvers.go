@@ -60,7 +60,7 @@ func (r *mutationResolver) SignOut(ctx context.Context) (bool, error) {
 
 // UpdateProfile is the resolver for the updateProfile field.
 func (r *mutationResolver) UpdateProfile(ctx context.Context, input model.UpdateProfileInput) (*model.User, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireInteractiveSession(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (r *mutationResolver) UpdateProfile(ctx context.Context, input model.Update
 
 // SetApprovalMode is the resolver for the setApprovalMode field.
 func (r *mutationResolver) SetApprovalMode(ctx context.Context, mode model.ApprovalMode) (*model.User, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireInteractiveSession(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +106,7 @@ func (r *mutationResolver) SetApprovalMode(ctx context.Context, mode model.Appro
 
 // UpsertAddress is the resolver for the upsertAddress field.
 func (r *mutationResolver) UpsertAddress(ctx context.Context, id *string, input model.AddressInput) (*model.Address, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireInteractiveSession(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +128,7 @@ func (r *mutationResolver) UpsertAddress(ctx context.Context, id *string, input 
 
 // DeleteAddress is the resolver for the deleteAddress field.
 func (r *mutationResolver) DeleteAddress(ctx context.Context, id string) (bool, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireInteractiveSession(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -140,7 +140,7 @@ func (r *mutationResolver) DeleteAddress(ctx context.Context, id string) (bool, 
 
 // AddToCart is the resolver for the addToCart field.
 func (r *mutationResolver) AddToCart(ctx context.Context, dishID string, quantity int) (model.AddToCartResult, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireScope(ctx, auth.ScopeCartWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +156,7 @@ func (r *mutationResolver) AddToCart(ctx context.Context, dishID string, quantit
 
 // UpdateCartItem is the resolver for the updateCartItem field.
 func (r *mutationResolver) UpdateCartItem(ctx context.Context, dishID string, quantity int) (model.UpdateCartItemResult, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireScope(ctx, auth.ScopeCartWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func (r *mutationResolver) UpdateCartItem(ctx context.Context, dishID string, qu
 
 // ClearCart is the resolver for the clearCart field.
 func (r *mutationResolver) ClearCart(ctx context.Context) (*model.Cart, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireScope(ctx, auth.ScopeCartWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +185,7 @@ func (r *mutationResolver) ClearCart(ctx context.Context) (*model.Cart, error) {
 
 // PreviewOrder is the resolver for the previewOrder field.
 func (r *mutationResolver) PreviewOrder(ctx context.Context, addressID *string) (model.PreviewOrderResult, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireScope(ctx, auth.ScopeOrderPreview)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +201,7 @@ func (r *mutationResolver) PreviewOrder(ctx context.Context, addressID *string) 
 
 // ApproveOrder is the resolver for the approveOrder field.
 func (r *mutationResolver) ApproveOrder(ctx context.Context, confirmationID string, acknowledgeHighValue *bool) (model.ApproveOrderResult, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireInteractiveSession(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +218,7 @@ func (r *mutationResolver) ApproveOrder(ctx context.Context, confirmationID stri
 
 // PlaceOrder is the resolver for the placeOrder field.
 func (r *mutationResolver) PlaceOrder(ctx context.Context, confirmationID string, acknowledgeHighValue *bool) (model.PlaceOrderResult, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireScope(ctx, auth.ScopeOrderPlace)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func (r *mutationResolver) PlaceOrder(ctx context.Context, confirmationID string
 
 // CancelOrder is the resolver for the cancelOrder field.
 func (r *mutationResolver) CancelOrder(ctx context.Context, orderID string) (model.CancelOrderResult, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireScope(ctx, auth.ScopeOrderCancel)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +260,7 @@ func (r *mutationResolver) CancelOrder(ctx context.Context, orderID string) (mod
 
 // CreatePersonalAccessToken is the resolver for the createPersonalAccessToken field.
 func (r *mutationResolver) CreatePersonalAccessToken(ctx context.Context, name string, scopes []string) (*model.CreatedToken, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireInteractiveSession(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +276,7 @@ func (r *mutationResolver) CreatePersonalAccessToken(ctx context.Context, name s
 
 // RevokePersonalAccessToken is the resolver for the revokePersonalAccessToken field.
 func (r *mutationResolver) RevokePersonalAccessToken(ctx context.Context, id string) (bool, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireInteractiveSession(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -301,7 +301,7 @@ func (r *queryResolver) Me(ctx context.Context) (*model.User, error) {
 
 // Addresses is the resolver for the addresses field.
 func (r *queryResolver) Addresses(ctx context.Context) ([]*model.Address, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireScope(ctx, auth.ScopeOrderPreview)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +318,7 @@ func (r *queryResolver) Addresses(ctx context.Context) ([]*model.Address, error)
 
 // SearchRestaurants is the resolver for the searchRestaurants field.
 func (r *queryResolver) SearchRestaurants(ctx context.Context, input *model.SearchRestaurantsInput) ([]*model.Restaurant, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireScope(ctx, auth.ScopeCatalogRead)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +348,7 @@ func (r *queryResolver) SearchRestaurants(ctx context.Context, input *model.Sear
 
 // Menu is the resolver for the menu field.
 func (r *queryResolver) Menu(ctx context.Context, restaurantID string, includeUnsafe *bool) (*model.Menu, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireScope(ctx, auth.ScopeCatalogRead)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +408,7 @@ func (r *queryResolver) Menu(ctx context.Context, restaurantID string, includeUn
 
 // Cart is the resolver for the cart field.
 func (r *queryResolver) Cart(ctx context.Context) (*model.Cart, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireScope(ctx, auth.ScopeCartWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -421,7 +421,7 @@ func (r *queryResolver) Cart(ctx context.Context) (*model.Cart, error) {
 
 // Orders is the resolver for the orders field.
 func (r *queryResolver) Orders(ctx context.Context, limit *int) ([]*model.Order, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireScope(ctx, auth.ScopeOrderRead)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +442,7 @@ func (r *queryResolver) Orders(ctx context.Context, limit *int) ([]*model.Order,
 
 // Order is the resolver for the order field.
 func (r *queryResolver) Order(ctx context.Context, id string) (*model.Order, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireScope(ctx, auth.ScopeOrderRead)
 	if err != nil {
 		return nil, err
 	}
@@ -458,7 +458,7 @@ func (r *queryResolver) Order(ctx context.Context, id string) (*model.Order, err
 
 // PersonalAccessTokens is the resolver for the personalAccessTokens field.
 func (r *queryResolver) PersonalAccessTokens(ctx context.Context) ([]*model.PersonalAccessToken, error) {
-	p, err := requirePrincipal(ctx)
+	p, err := requireInteractiveSession(ctx)
 	if err != nil {
 		return nil, err
 	}

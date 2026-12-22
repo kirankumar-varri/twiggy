@@ -82,17 +82,30 @@ func (d *InjectionDetector) Inspect(raw string) InjectionResult {
 	if raw == "" {
 		return InjectionResult{}
 	}
+	scanForms := []string{
+		raw,
+		normalizeForInjectionScan(raw),
+		normalizeForInjectionScanSpaced(raw),
+	}
+	seen := make(map[string]struct{})
 	var findings []Finding
 	for _, r := range d.rules {
-		matches := r.re.FindAllString(raw, -1)
-		for _, m := range matches {
-			if r.name == "encoded_blob" && !looksLikeEncodedBlob(m) {
-				continue
+		for _, form := range scanForms {
+			matches := r.re.FindAllString(form, -1)
+			for _, m := range matches {
+				if r.name == "encoded_blob" && !looksLikeEncodedBlob(m) {
+					continue
+				}
+				key := r.name + "\x00" + strings.ToLower(m)
+				if _, dup := seen[key]; dup {
+					continue
+				}
+				seen[key] = struct{}{}
+				findings = append(findings, Finding{
+					Rule:    r.name,
+					Matched: m,
+				})
 			}
-			findings = append(findings, Finding{
-				Rule:    r.name,
-				Matched: m,
-			})
 		}
 	}
 	if len(findings) == 0 {
@@ -106,7 +119,7 @@ func (d *InjectionDetector) Inspect(raw string) InjectionResult {
 	sentences := sentenceRE.FindAllString(raw, -1)
 	var kept []string
 	for _, s := range sentences {
-		if d.matchesAny(s) {
+		if d.matchesAny(s) || d.matchesAny(normalizeForInjectionScan(s)) || d.matchesAny(normalizeForInjectionScanSpaced(s)) {
 			continue
 		}
 		trimmed := strings.TrimSpace(s)

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/handler"
@@ -80,8 +82,11 @@ func (m MemoryAuthAdapter) RevokeRawToken(_ context.Context, rawToken string) er
 	return m.Store.RevokeRawToken(rawToken)
 }
 
+// DefaultPATTTL bounds personal access tokens issued through GraphQL (90 days).
+const DefaultPATTTL = 90 * 24 * time.Hour
+
 func (m MemoryAuthAdapter) CreatePAT(_ context.Context, userID, name string, scopes []string) (auth.TokenMeta, string, error) {
-	return m.Store.CreatePAT(userID, name, scopes, 0)
+	return m.Store.CreatePAT(userID, name, scopes, DefaultPATTTL)
 }
 
 func (m MemoryAuthAdapter) ListPATs(_ context.Context, userID string) ([]auth.TokenMeta, error) {
@@ -118,7 +123,7 @@ func (p PostgresAuthAdapter) RevokeRawToken(ctx context.Context, rawToken string
 }
 
 func (p PostgresAuthAdapter) CreatePAT(ctx context.Context, userID, name string, scopes []string) (auth.TokenMeta, string, error) {
-	return p.Store.CreatePAT(ctx, userID, name, scopes, 0)
+	return p.Store.CreatePAT(ctx, userID, name, scopes, DefaultPATTTL)
 }
 
 func (p PostgresAuthAdapter) ListPATs(ctx context.Context, userID string) ([]auth.TokenMeta, error) {
@@ -186,8 +191,8 @@ func NewExecutableHandler(c CommerceAPI, a AuthAPI, authenticator auth.Authentic
 		return inner
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if hdr := r.Header.Get("Authorization"); hdr != "" && len(hdr) > 7 && hdr[:7] == "Bearer " {
-			raw := hdr[7:]
+		if hdr := r.Header.Get("Authorization"); len(hdr) > 7 && strings.EqualFold(hdr[:7], "Bearer ") {
+			raw := strings.TrimSpace(hdr[7:])
 			if p, err := authenticator.Authenticate(r.Context(), raw); err == nil {
 				ctx := auth.WithRawToken(auth.WithPrincipal(r.Context(), p), raw)
 				r = r.WithContext(ctx)

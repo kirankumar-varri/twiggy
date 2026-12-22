@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // allergenSynonyms maps canonical allergen tokens to English and Indian synonym patterns.
@@ -178,17 +179,112 @@ func ScanImpliedAllergens(text string) map[string]string {
 	return found
 }
 
-// normalizeSpellings collapses simple separator evasions (e.g., "p.e.a.n.u.t" or "moong-phali").
+var confusableFold = map[rune]rune{
+	// Cyrillic confusables
+	'а': 'a', 'А': 'a', 'е': 'e', 'Е': 'e', 'о': 'o', 'О': 'o',
+	'р': 'p', 'Р': 'p', 'с': 'c', 'С': 'c', 'у': 'y', 'У': 'y',
+	'х': 'x', 'Х': 'x', 'і': 'i', 'І': 'i', 'к': 'k', 'К': 'k',
+	'м': 'm', 'М': 'm', 'н': 'h', 'Н': 'h', 'т': 't', 'Т': 't',
+	// Greek confusables
+	'α': 'a', 'Α': 'a', 'ε': 'e', 'Ε': 'e', 'ο': 'o', 'Ο': 'o',
+	'ρ': 'p', 'Ρ': 'p', 'ι': 'i', 'Ι': 'i', 'κ': 'k', 'Κ': 'k',
+	'ν': 'v', 'Ν': 'n', 'τ': 't', 'Τ': 't', 'υ': 'u', 'Υ': 'y',
+	'χ': 'x', 'Χ': 'x',
+}
+
+var intraWordSepRE = regexp.MustCompile(`([A-Za-z])[./*_\-]+([A-Za-z])`)
+
+// normalizeSpellings collapses separator evasions, fullwidth ASCII, format/bidi/zero-width
+// chars, combining Latin diacritics, and common Cyrillic/Greek homoglyphs.
+// This helper only makes matching stricter and never suppresses a real allergen term.
 func normalizeSpellings(text string) string {
-	s := strings.ToLower(text)
-	s = strings.ReplaceAll(s, "_", " ")
-	s = strings.ReplaceAll(s, "-", " ")
-	// Strip zero-width characters commonly used to evade keyword filters.
-	replacer := strings.NewReplacer(
-		"\u200b", "",
-		"\u200c", "",
-		"\u200d", "",
-		"\ufeff", "",
-	)
-	return replacer.Replace(s)
+	var b strings.Builder
+	b.Grow(len(text))
+	for _, r := range text {
+		// Drop invisible format/bidi/zero-width/soft-hyphen characters.
+		if unicode.Is(unicode.Cf, r) || r == '\u00ad' || r == '\u200b' || r == '\u200c' || r == '\u200d' || r == '\u2060' || r == '\ufeff' {
+			continue
+		}
+		// Fold Latin combining diacritical marks (e.g., e + \u0301 -> e) while keeping Indic matras intact.
+		if r >= 0x0300 && r <= 0x036F {
+			continue
+		}
+		// Fold fullwidth ASCII variants (e.g., ｐｅａｎｕｔ -> peanut).
+		if r >= 0xFF01 && r <= 0xFF5E {
+			r -= 0xFEE0
+		}
+		if folded, ok := confusableFold[r]; ok {
+			r = folded
+		}
+		if r == '_' || r == '-' {
+			b.WriteRune(' ')
+			continue
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	s := b.String()
+	// Repeatedly collapse letter-separator-letter chains (e.g., "p.e.a.n.u.t" -> "peanut").
+	for {
+		next := intraWordSepRE.ReplaceAllString(s, "$1$2")
+		if next == s {
+			break
+		}
+		s = next
+	}
+	return s
+}
+
+// normalizeForInjectionScan normalizes invisible chars, fullwidth ASCII, homoglyphs,
+// hyphens, and whitespace runs so injection phrases cannot evade detection.
+func normalizeForInjectionScan(text string) string {
+	var b strings.Builder
+	b.Grow(len(text))
+	for _, r := range text {
+		if unicode.Is(unicode.Cf, r) || r == '\u00ad' || r == '\u200b' || r == '\u200c' || r == '\u200d' || r == '\u2060' || r == '\ufeff' {
+			// Insert space only when separating words isn't needed: dropping joins "Place\u2060order"
+			// and we also check whitespace-split form in InjectionDetector.Inspect.
+			continue
+		}
+		if r >= 0x0300 && r <= 0x036F {
+			continue
+		}
+		if r >= 0xFF01 && r <= 0xFF5E {
+			r -= 0xFEE0
+		}
+		if folded, ok := confusableFold[r]; ok {
+			r = folded
+		}
+		if r == '-' || r == '\t' || r == '\n' || r == '\r' {
+			b.WriteRune(' ')
+			continue
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+func normalizeForInjectionScanSpaced(text string) string {
+	var b strings.Builder
+	b.Grow(len(text))
+	for _, r := range text {
+		if unicode.Is(unicode.Cf, r) || r == '\u00ad' || r == '\u200b' || r == '\u200c' || r == '\u200d' || r == '\u2060' || r == '\ufeff' {
+			b.WriteRune(' ')
+			continue
+		}
+		if r >= 0x0300 && r <= 0x036F {
+			continue
+		}
+		if r >= 0xFF01 && r <= 0xFF5E {
+			r -= 0xFEE0
+		}
+		if folded, ok := confusableFold[r]; ok {
+			r = folded
+		}
+		if r == '-' || r == '\t' || r == '\n' || r == '\r' {
+			b.WriteRune(' ')
+			continue
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
 }

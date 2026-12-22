@@ -53,9 +53,11 @@ type WorkOSJWTVerifier struct {
 	client      *http.Client
 	now         func() time.Time
 
-	mu        sync.RWMutex
-	keys      map[string]any // *rsa.PublicKey or *ecdsa.PublicKey
-	expiresAt time.Time
+	mu          sync.RWMutex
+	refreshMu   sync.Mutex
+	keys        map[string]any // *rsa.PublicKey or *ecdsa.PublicKey
+	expiresAt   time.Time
+	lastRefresh time.Time
 }
 
 // NewWorkOSJWTVerifier constructs a verifier for the given issuer and canonical resource URL.
@@ -285,6 +287,24 @@ func (v *WorkOSJWTVerifier) getKey(ctx context.Context, kid string) (any, error)
 	}
 	v.mu.RUnlock()
 
+	v.refreshMu.Lock()
+	defer v.refreshMu.Unlock()
+
+	now = v.now().UTC()
+	v.mu.RLock()
+	if now.Before(v.expiresAt) {
+		if k, ok := v.keys[kid]; ok {
+			v.mu.RUnlock()
+			return k, nil
+		}
+	}
+	recentlyRefreshed := !v.lastRefresh.IsZero() && now.Sub(v.lastRefresh) < jwksRefreshCooldown
+	v.mu.RUnlock()
+
+	if recentlyRefreshed {
+		return nil, domain.NewError(domain.ErrUnauthenticated, "unknown jwt signing key")
+	}
+
 	if err := v.refreshKeys(ctx); err != nil {
 		return nil, err
 	}
@@ -364,15 +384,15 @@ func (v *WorkOSJWTVerifier) refreshKeys(ctx context.Context) error {
 				continue
 			}
 			eb, err := base64.RawURLEncoding.DecodeString(k.E)
-			if err != nil {
+			if err != nil || len(eb) == 0 || len(eb) > maxRSAExponentBytes {
 				continue
 			}
 			n := new(big.Int).SetBytes(nb)
-			e := int(new(big.Int).SetBytes(eb).Int64())
-			if n.Sign() <= 0 || e <= 1 {
+			eVal := new(big.Int).SetBytes(eb).Uint64()
+			if n.Sign() <= 0 || n.BitLen() < minRSAModulusBits || eVal < 3 || eVal%2 == 0 || eVal > 1<<31-1 {
 				continue
 			}
-			parsed[k.Kid] = &rsa.PublicKey{N: n, E: e}
+			parsed[k.Kid] = &rsa.PublicKey{N: n, E: int(eVal)}
 		case "EC":
 			if k.Alg != "" && k.Alg != "ES256" {
 				continue
@@ -407,10 +427,12 @@ func (v *WorkOSJWTVerifier) refreshKeys(ctx context.Context) error {
 		return domain.NewError(domain.ErrInternal, "empty oauth key set")
 	}
 
+	now := v.now().UTC()
 	ttl := parseCacheMaxAge(resp.Header.Get("Cache-Control"))
 	v.mu.Lock()
 	v.keys = parsed
-	v.expiresAt = v.now().UTC().Add(ttl)
+	v.expiresAt = now.Add(ttl)
+	v.lastRefresh = now
 	v.mu.Unlock()
 	return nil
 }
@@ -550,6 +572,10 @@ func (s *MemoryStore) ResolveExternalPrincipal(_ context.Context, provider strin
 				s.mu.Unlock()
 				return Principal{}, domain.NewError(domain.ErrForbidden, "account cannot sign in via external provider")
 			}
+			if acc.passwordHash != "" {
+				s.mu.Unlock()
+				return Principal{}, domain.NewError(domain.ErrForbidden, "account with this email already exists; sign in with password to link")
+			}
 			s.externalIDs[bindKey] = uid
 			user = acc.user
 		} else {
@@ -660,12 +686,14 @@ func (s *PostgresStore) ResolveExternalPrincipal(ctx context.Context, provider s
 	} else if errors.Is(err, pgx.ErrNoRows) {
 		linked := false
 		if email != "" {
+			var pwHash *string
 			err = tx.QueryRow(ctx, `
-				SELECT id, email, name, kind, diet, allergens, allergen_profile_completed, city, budget_paise, approval_mode, created_at
+				SELECT id, email, name, password_hash, kind, diet, allergens, allergen_profile_completed, city, budget_paise, approval_mode, created_at
 				FROM users
 				WHERE email = $1
+				FOR UPDATE
 			`, email).Scan(
-				&user.ID, &user.Email, &user.Name,
+				&user.ID, &user.Email, &user.Name, &pwHash,
 				&kindStr, &dietStr, &allergens, &user.AllergenProfileCompleted, &user.City,
 				&user.BudgetPaise, &modeStr, &user.CreatedAt,
 			)
@@ -675,6 +703,9 @@ func (s *PostgresStore) ResolveExternalPrincipal(ctx context.Context, provider s
 				}
 				if PrincipalKind(kindStr) != PrincipalUser {
 					return Principal{}, domain.NewError(domain.ErrForbidden, "account cannot sign in via external provider")
+				}
+				if pwHash != nil && *pwHash != "" {
+					return Principal{}, domain.NewError(domain.ErrForbidden, "account with this email already exists; sign in with password to link")
 				}
 				user.Kind = PrincipalKind(kindStr)
 				user.Diet = domain.Diet(dietStr)

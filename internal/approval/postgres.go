@@ -184,6 +184,8 @@ func (s *PostgresService) Approve(ctx context.Context, principal auth.Principal,
 
 // ConsumeTx atomically validates, executes recheckAndCreate inside tx, and transitions the approval to CONSUMED.
 // Concurrent callers targeting the same approval serialize on the row and receive Replayed=true with the single order ID.
+// Callers that want denied-audit and EXPIRED persistence to survive a transaction rollback should use
+// ConsumeTxDeferred and invoke the returned post-rollback function after tx.Rollback completes.
 func (s *PostgresService) ConsumeTx(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -192,13 +194,40 @@ func (s *PostgresService) ConsumeTx(
 	acknowledgeHighValue bool,
 	recheckAndCreate func(tx pgx.Tx, rec Record) (orderID string, err error),
 ) (ConsumeResult, error) {
+	res, _, err := s.consumeTx(ctx, tx, principal, confirmationID, acknowledgeHighValue, recheckAndCreate, false)
+	return res, err
+}
+
+// ConsumeTxDeferred behaves like ConsumeTx but defers EXPIRED state updates and denied audit writes
+// into a post-rollback callback instead of executing them on s.pool while tx holds row locks.
+// Callers MUST invoke the returned function only after tx.Rollback(ctx) has completed (or tx.Commit if appropriate).
+func (s *PostgresService) ConsumeTxDeferred(
+	ctx context.Context,
+	tx pgx.Tx,
+	principal auth.Principal,
+	confirmationID string,
+	acknowledgeHighValue bool,
+	recheckAndCreate func(tx pgx.Tx, rec Record) (orderID string, err error),
+) (ConsumeResult, func(context.Context), error) {
+	return s.consumeTx(ctx, tx, principal, confirmationID, acknowledgeHighValue, recheckAndCreate, true)
+}
+
+func (s *PostgresService) consumeTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	principal auth.Principal,
+	confirmationID string,
+	acknowledgeHighValue bool,
+	recheckAndCreate func(tx pgx.Tx, rec Record) (orderID string, err error),
+	deferPostRollback bool,
+) (ConsumeResult, func(context.Context), error) {
 	if confirmationID == "" {
-		return ConsumeResult{}, domain.NewError(domain.ErrConfirmationRequired, "confirmation_id is required")
+		return ConsumeResult{}, nil, domain.NewError(domain.ErrConfirmationRequired, "confirmation_id is required")
 	}
 
 	rec, err := loadApprovalForUpdate(ctx, tx, confirmationID, principal.UserID)
 	if err != nil {
-		return ConsumeResult{}, err
+		return ConsumeResult{}, nil, err
 	}
 
 	// Idempotent replay when already consumed by this user.
@@ -207,37 +236,79 @@ func (s *PostgresService) ConsumeTx(
 			Record:   rec,
 			OrderID:  rec.ConsumedOrderID,
 			Replayed: true,
-		}, nil
+		}, nil, nil
 	}
 
 	var dbExpired bool
 	if err := tx.QueryRow(ctx, `SELECT expires_at <= NOW() FROM approvals WHERE id = $1 AND user_id = $2`, confirmationID, principal.UserID).Scan(&dbExpired); err != nil {
-		return ConsumeResult{}, platform.MapPGError(err)
+		return ConsumeResult{}, nil, platform.MapPGError(err)
 	}
 	if dbExpired || rec.State == domain.ApprovalStateExpired {
-		_, _ = tx.Exec(ctx, `UPDATE approvals SET state = 'EXPIRED' WHERE id = $1 AND user_id = $2`, confirmationID, principal.UserID)
-		return ConsumeResult{}, domain.NewError(domain.ErrConfirmationExpired, "order preview has expired")
+		now := s.now().UTC()
+		if deferPostRollback {
+			uid := principal.UserID
+			cid := confirmationID
+			markExpired := rec.State != domain.ApprovalStateExpired
+			post := func(postCtx context.Context) {
+				if markExpired {
+					_, _ = s.pool.Exec(postCtx, `UPDATE approvals SET state = 'EXPIRED' WHERE id = $1 AND user_id = $2 AND state <> 'EXPIRED'`, cid, uid)
+				}
+				s.writeAudit(postCtx, uid, "approval.consume", "approval", cid, "denied", map[string]string{
+					"reason": "expired",
+				}, now)
+			}
+			return ConsumeResult{}, post, domain.NewError(domain.ErrConfirmationExpired, "order preview has expired")
+		}
+		if rec.State != domain.ApprovalStateExpired {
+			_, _ = tx.Exec(ctx, `UPDATE approvals SET state = 'EXPIRED' WHERE id = $1 AND user_id = $2 AND state <> 'EXPIRED'`, confirmationID, principal.UserID)
+		}
+		writeAuditTx(ctx, tx, principal.UserID, "approval.consume", "approval", confirmationID, "denied", map[string]string{
+			"reason": "expired",
+		}, now)
+		return ConsumeResult{}, nil, domain.NewError(domain.ErrConfirmationExpired, "order preview has expired")
 	}
 
 	if rec.State != domain.ApprovalStateApproved {
 		if !(principal.ApprovalMode == auth.ApprovalModePreviewIDOnly && rec.State == domain.ApprovalStatePending) {
+			now := s.now().UTC()
+			if deferPostRollback {
+				uid := principal.UserID
+				cid := confirmationID
+				post := func(postCtx context.Context) {
+					s.writeAudit(postCtx, uid, "approval.consume", "approval", cid, "denied", map[string]string{
+						"reason": "not_approved",
+					}, now)
+				}
+				return ConsumeResult{}, post, domain.NewError(domain.ErrConfirmationRequired, "order preview has not been approved")
+			}
 			writeAuditTx(ctx, tx, principal.UserID, "approval.consume", "approval", confirmationID, "denied", map[string]string{
 				"reason": "not_approved",
-			}, s.now().UTC())
-			return ConsumeResult{}, domain.NewError(domain.ErrConfirmationRequired, "order preview has not been approved")
+			}, now)
+			return ConsumeResult{}, nil, domain.NewError(domain.ErrConfirmationRequired, "order preview has not been approved")
 		}
 	}
 
 	if rec.HighValue && !(acknowledgeHighValue || rec.HighValueAcknowledged) {
+		now := s.now().UTC()
+		if deferPostRollback {
+			uid := principal.UserID
+			cid := confirmationID
+			post := func(postCtx context.Context) {
+				s.writeAudit(postCtx, uid, "approval.consume", "approval", cid, "denied", map[string]string{
+					"reason": "high_value_ack_required",
+				}, now)
+			}
+			return ConsumeResult{}, post, domain.NewError(domain.ErrHighValueAckRequired, "orders above INR 2,000 require explicit high-value acknowledgment")
+		}
 		writeAuditTx(ctx, tx, principal.UserID, "approval.consume", "approval", confirmationID, "denied", map[string]string{
 			"reason": "high_value_ack_required",
-		}, s.now().UTC())
-		return ConsumeResult{}, domain.NewError(domain.ErrHighValueAckRequired, "orders above INR 2,000 require explicit high-value acknowledgment")
+		}, now)
+		return ConsumeResult{}, nil, domain.NewError(domain.ErrHighValueAckRequired, "orders above INR 2,000 require explicit high-value acknowledgment")
 	}
 
 	orderID, err := recheckAndCreate(tx, rec)
 	if err != nil {
-		return ConsumeResult{}, err
+		return ConsumeResult{}, nil, err
 	}
 
 	// Atomic conditional transition matching ADR 0003 single-use semantics.
@@ -277,11 +348,11 @@ func (s *PostgresService) ConsumeTx(
 					Record:   rec,
 					OrderID:  *existingOrderID,
 					Replayed: true,
-				}, nil
+				}, nil, nil
 			}
-			return ConsumeResult{}, domain.NewError(domain.ErrConfirmationExpired, "order preview has expired or is no longer valid")
+			return ConsumeResult{}, nil, domain.NewError(domain.ErrConfirmationExpired, "order preview has expired or is no longer valid")
 		}
-		return ConsumeResult{}, platform.MapPGError(err)
+		return ConsumeResult{}, nil, platform.MapPGError(err)
 	}
 
 	rec.State = domain.ApprovalStateConsumed
@@ -299,7 +370,7 @@ func (s *PostgresService) ConsumeTx(
 		Record:   rec,
 		OrderID:  orderID,
 		Replayed: false,
-	}, nil
+	}, nil, nil
 }
 
 func loadApprovalForUpdate(ctx context.Context, tx pgx.Tx, confirmationID, userID string) (Record, error) {
