@@ -21,6 +21,7 @@ type Config struct {
 	MaxBodyBytes        int64
 	RateLimitPerMin     int
 	EvalRateLimitPerMin int
+	GoogleClientIDs     []string
 	DataDir             string
 }
 
@@ -39,6 +40,7 @@ func LoadConfig() Config {
 		MaxBodyBytes:        int64(envInt("MAX_BODY_BYTES", 64*1024)),
 		RateLimitPerMin:     envInt("RATE_LIMIT_PER_MIN", 120),
 		EvalRateLimitPerMin: envInt("EVAL_RATE_LIMIT_PER_MIN", 60),
+		GoogleClientIDs:     envCSV("GOOGLE_CLIENT_IDS", nil),
 		DataDir:             envOr("DATA_DIR", "data/twiggy_genie_v1"),
 	}
 }
