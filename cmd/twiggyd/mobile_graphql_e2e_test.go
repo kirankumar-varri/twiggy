@@ -79,15 +79,19 @@ func TestMobileGraphQLEndToEndOnPostgres(t *testing.T) {
 
 	email := fmt.Sprintf("mobile_e2e_%d@test.local", time.Now().UnixNano())
 	// 1. Sign up (exact mobile SignUp mutation)
-	su := gqlCall(t, baseURL, "", `mutation SignUp($email: String!, $password: String!, $name: String!, $city: String!) { signUp(email: $email, password: $password, name: $name, city: $city) { token refreshToken user { id email city } } }`, map[string]any{
+	su := gqlCall(t, baseURL, "", `mutation SignUp($email: String!, $password: String!, $name: String!, $city: String!) { signUp(email: $email, password: $password, name: $name, city: $city) { token refreshToken user { id email city allergenProfileCompleted } } }`, map[string]any{
 		"email": email, "password": "TestPassword!234", "name": "Mobile Tester", "city": "Bengaluru",
 	})
 	suMap := su["signUp"].(map[string]any)
 	token := suMap["token"].(string)
-	userID := suMap["user"].(map[string]any)["id"].(string)
+	suUser := suMap["user"].(map[string]any)
+	userID := suUser["id"].(string)
+	if suUser["allergenProfileCompleted"].(bool) {
+		t.Fatal("new signUp user must have allergenProfileCompleted=false")
+	}
 	t.Cleanup(func() { cleanupEvalUser(pool, userID) })
 
-	// 2. Search restaurants -> Menu (exact mobile operations)
+	// 2. Search restaurants -> Menu while allergen profile is incomplete (browse allowed, order blocked)
 	rs := gqlCall(t, baseURL, token, `query SearchRestaurants($input: SearchRestaurantsInput) { searchRestaurants(input: $input) { id name isOpen } }`, map[string]any{
 		"input": map[string]any{"city": "Bengaluru", "openOnly": true, "limit": 5},
 	})
@@ -96,6 +100,30 @@ func TestMobileGraphQLEndToEndOnPostgres(t *testing.T) {
 		t.Fatal("searchRestaurants returned 0 open restaurants")
 	}
 	restID := restList[0].(map[string]any)["id"].(string)
+
+	mIncomplete := gqlCall(t, baseURL, token, `query Menu($restaurantId: ID!, $includeUnsafe: Boolean) { menu(restaurantId: $restaurantId, includeUnsafe: $includeUnsafe) { restaurant { id name } dishes { id name safe allergenStatus unsafeReasons } } }`, map[string]any{
+		"restaurantId": restID, "includeUnsafe": true,
+	})
+	incompleteDishes := mIncomplete["menu"].(map[string]any)["dishes"].([]any)
+	if len(incompleteDishes) == 0 {
+		t.Fatalf("expected browsable menu for %s even before allergen profile completion", restID)
+	}
+	firstDishID := incompleteDishes[0].(map[string]any)["id"].(string)
+	if incompleteDishes[0].(map[string]any)["safe"].(bool) {
+		t.Fatalf("expected dish %s to be unsafe before allergen profile completion", firstDishID)
+	}
+	blockedAdd := gqlCall(t, baseURL, token, `mutation AddToCart($dishId: ID!, $quantity: Int!) { addToCart(dishId: $dishId, quantity: $quantity) { __typename ... on PolicyViolation { code message } } }`, map[string]any{"dishId": firstDishID, "quantity": 1})
+	if blockedObj := blockedAdd["addToCart"].(map[string]any); blockedObj["code"] != "ALLERGEN_UNVERIFIED" {
+		t.Fatalf("expected ALLERGEN_UNVERIFIED before profile completion, got %+v", blockedObj)
+	}
+
+	// 2b. Save explicit "No known allergies" (empty allergens array) -> allergenProfileCompleted=true
+	up := gqlCall(t, baseURL, token, `mutation UpdateProfile($input: UpdateProfileInput!) { updateProfile(input: $input) { id allergenProfileCompleted } }`, map[string]any{
+		"input": map[string]any{"allergens": []string{}},
+	})
+	if !up["updateProfile"].(map[string]any)["allergenProfileCompleted"].(bool) {
+		t.Fatal("expected allergenProfileCompleted=true after saving explicit empty allergens")
+	}
 
 	m := gqlCall(t, baseURL, token, `query Menu($restaurantId: ID!, $includeUnsafe: Boolean) { menu(restaurantId: $restaurantId, includeUnsafe: $includeUnsafe) { restaurant { id name } dishes { id name safe allergenStatus } } }`, map[string]any{
 		"restaurantId": restID, "includeUnsafe": true,
