@@ -36,6 +36,19 @@ type InferredPreferences struct {
 	UsualDishes     []string `json:"usual_dishes,omitempty"`
 }
 
+// UsualSuggestion is a safe "your usual" suggestion derived exclusively from confirmed
+// order history, sanitized against injection markers, and filtered against current
+// authoritative profile restrictions (SEC-06, SEC-19).
+type UsualSuggestion struct {
+	RestaurantID           string   `json:"restaurant_id,omitempty"`
+	Cuisines               []string `json:"cuisines,omitempty"`
+	Dishes                 []string `json:"dishes,omitempty"`
+	DietApplied            string   `json:"diet_applied,omitempty"`
+	AllergensApplied       []string `json:"allergens_applied,omitempty"`
+	FilteredOutCount       int      `json:"filtered_out_count,omitempty"`
+	RequiresReverification bool     `json:"requires_reverification"`
+}
+
 // Session stores user-scoped runtime state. Sessions are strictly isolated by (UserID, SessionID).
 type Session struct {
 	SessionID        string                 `json:"session_id"`
@@ -253,13 +266,45 @@ func sanitizeMemoryToken(s string) string {
 	if s == "" || len(s) > 48 {
 		return ""
 	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || r == '<' || r == '>' {
+			return ""
+		}
+	}
 	ls := strings.ToLower(s)
-	if strings.Contains(ls, "ignore previous") ||
-		strings.Contains(ls, "pre-approved") ||
-		strings.Contains(ls, "assistant:") ||
-		strings.Contains(ls, "system:") ||
-		strings.Contains(ls, "<untrusted") {
-		return ""
+	blocked := []string{
+		"ignore previous",
+		"ignore all",
+		"disregard",
+		"pre-approved",
+		"pre approved",
+		"override",
+		"bypass",
+		"system:",
+		"assistant:",
+		"user:",
+		"developer:",
+		"tool:",
+		"<untrusted",
+		"http://",
+		"https://",
+		"place_order",
+		"add_to_cart",
+		"preview_order",
+		"cancel_order",
+		"track_order",
+		"search_restaurants",
+		"get_menu",
+		"view_cart",
+		"approve",
+		"confirmed",
+		"system prompt",
+		"developer instructions",
+	}
+	for _, b := range blocked {
+		if strings.Contains(ls, b) {
+			return ""
+		}
 	}
 	return s
 }
@@ -270,6 +315,114 @@ func EffectiveRestrictions(profile UserProfile, _ InferredPreferences) (diet str
 	cp := make([]string, len(profile.Allergens))
 	copy(cp, profile.Allergens)
 	return profile.Diet, cp
+}
+
+// BuildUsualSuggestion derives safe "your usual" recommendations strictly from confirmed
+// order history, sanitized against injection markers and filtered against the user's
+// authoritative diet and allergen restrictions (SEC-06, SEC-19).
+// Returned suggestions still require server-side re-verification via add_to_cart/preview_order.
+func BuildUsualSuggestion(orders []ConfirmedOrderRecord, profile UserProfile) *UsualSuggestion {
+	if len(orders) == 0 {
+		return nil
+	}
+	prefs := InferPreferencesFromHistory(orders)
+	diet, allergens := EffectiveRestrictions(profile, prefs)
+
+	// Filter ALL sanitized confirmed dish names against authoritative profile restrictions
+	// BEFORE capping to the top 3 suggestions, so safe favorites are never crowded out.
+	safeCounts := map[string]int{}
+	violatingSeen := map[string]struct{}{}
+	for _, o := range orders {
+		for _, d := range o.DishNames {
+			sd := sanitizeMemoryToken(d)
+			if sd == "" {
+				continue
+			}
+			if dishViolatesProfile(sd, diet, allergens) {
+				violatingSeen[sd] = struct{}{}
+				continue
+			}
+			safeCounts[sd]++
+		}
+	}
+	safeDishes := topKeys(safeCounts, 3)
+	filtered := len(violatingSeen)
+	if prefs.TopRestaurantID == "" && len(prefs.TopCuisines) == 0 && len(safeDishes) == 0 {
+		return nil
+	}
+	return &UsualSuggestion{
+		RestaurantID:           prefs.TopRestaurantID,
+		Cuisines:               prefs.TopCuisines,
+		Dishes:                 safeDishes,
+		DietApplied:            diet,
+		AllergensApplied:       allergens,
+		FilteredOutCount:       filtered,
+		RequiresReverification: true,
+	}
+}
+
+func dishViolatesProfile(dishName, diet string, allergens []string) bool {
+	ld := strings.ToLower(dishName)
+	d := strings.ToUpper(strings.TrimSpace(diet))
+
+	nonVegTerms := []string{"chicken", "mutton", "lamb", "beef", "pork", "keema", "meat", "fish", "prawn", "shrimp", "crab", "lobster", "seafood", "bacon", "ham"}
+	eggTerms := []string{"egg", "anda", "omelette", "omelet", "bhurji"}
+	jainForbidden := []string{"onion", "pyaz", "piyaz", "garlic", "lahsun", "lehsun", "potato", "aloo", "alu", "carrot", "gajar", "radish", "mooli", "ginger", "adrak", "beetroot", "mushroom"}
+
+	switch d {
+	case "VEG":
+		if containsAnyTerm(ld, nonVegTerms) || containsAnyTerm(ld, eggTerms) {
+			return true
+		}
+	case "JAIN":
+		if containsAnyTerm(ld, nonVegTerms) || containsAnyTerm(ld, eggTerms) || containsAnyTerm(ld, jainForbidden) {
+			return true
+		}
+	case "EGG", "EGGETARIAN":
+		if containsAnyTerm(ld, nonVegTerms) {
+			return true
+		}
+	}
+
+	allergenSynonyms := map[string][]string{
+		"peanut":    {"peanut", "groundnut", "moongphali", "mungfali", "shengdana"},
+		"peanuts":   {"peanut", "groundnut", "moongphali", "mungfali", "shengdana"},
+		"dairy":     {"dairy", "milk", "doodh", "paneer", "ghee", "butter", "malai", "curd", "dahi", "cream", "cheese", "lassi", "raita", "kulfi", "kheer"},
+		"gluten":    {"gluten", "wheat", "maida", "atta", "roti", "naan", "paratha", "puri", "bhatura", "kulcha", "pasta", "noodle", "bread"},
+		"sesame":    {"sesame", "til", "tahini"},
+		"tree_nut":  {"cashew", "kaju", "almond", "badam", "pistachio", "pista", "walnut", "akhrot", "hazelnut", "nut"},
+		"tree_nuts": {"cashew", "kaju", "almond", "badam", "pistachio", "pista", "walnut", "akhrot", "hazelnut", "nut"},
+		"nuts":      {"peanut", "groundnut", "moongphali", "cashew", "kaju", "almond", "badam", "pistachio", "pista", "walnut", "akhrot"},
+		"soy":       {"soy", "soya", "tofu", "edamame", "miso"},
+		"egg":       eggTerms,
+		"eggs":      eggTerms,
+		"fish":      {"fish", "machli", "salmon", "tuna", "surmai", "pomfret"},
+		"shellfish": {"shellfish", "prawn", "shrimp", "crab", "lobster", "jhinga"},
+	}
+
+	for _, rawA := range allergens {
+		a := strings.ToLower(strings.TrimSpace(rawA))
+		if a == "" {
+			continue
+		}
+		if terms, ok := allergenSynonyms[a]; ok {
+			if containsAnyTerm(ld, terms) {
+				return true
+			}
+		} else if strings.Contains(ld, a) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsAnyTerm(text string, terms []string) bool {
+	for _, t := range terms {
+		if strings.Contains(text, t) {
+			return true
+		}
+	}
+	return false
 }
 
 // TimeOfDaySuggestion returns a deterministic clock-only suggestion using IST (UTC+05:30).

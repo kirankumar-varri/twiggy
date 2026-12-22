@@ -18,9 +18,37 @@ const (
 	EventToolResult       EventType = "tool_result"
 	EventCartUpdated      EventType = "cart_updated"
 	EventApprovalRequired EventType = "approval_required"
+	EventOrderTracking    EventType = "order_tracking"
 	EventFinal            EventType = "final"
 	EventError            EventType = "error"
 )
+
+// OrderTrackingEvent is the structured, sanitized inline SSE payload emitted for
+// order placement, tracking, and cancellation updates.
+type OrderTrackingEvent struct {
+	OrderID           string `json:"order_id"`
+	RestaurantID      string `json:"restaurant_id,omitempty"`
+	RestaurantName    string `json:"restaurant_name,omitempty"`
+	Status            string `json:"status"`
+	ETAMinutes        int    `json:"eta_minutes,omitempty"`
+	ETABasis          string `json:"eta_basis,omitempty"`
+	Cancellable       bool   `json:"cancellable"`
+	PayableTotalPaise int64  `json:"payable_total_paise,omitempty"`
+}
+
+func toOrderTrackingEvent(ord OrderSnapshot) OrderTrackingEvent {
+	name := sanitizeMemoryToken(ord.RestaurantName)
+	return OrderTrackingEvent{
+		OrderID:           ord.OrderID,
+		RestaurantID:      ord.RestaurantID,
+		RestaurantName:    name,
+		Status:            ord.Status,
+		ETAMinutes:        ord.ETAMinutes,
+		ETABasis:          ord.ETABasis,
+		Cancellable:       ord.Cancellable,
+		PayableTotalPaise: ord.Pricing.PayableTotalPaise,
+	}
+}
 
 // Event represents one structured streaming event emitted by Runtime.RunTurn.
 type Event struct {
@@ -58,8 +86,9 @@ type TurnResult struct {
 	State          State            `json:"state"`
 	Cart           *CartSnapshot    `json:"cart,omitempty"`
 	PendingPreview *PendingPreview  `json:"pending_preview,omitempty"`
-	OrderID        string           `json:"order_id,omitempty"`
-	BlockedTools   []BlockedAttempt `json:"blocked_tools,omitempty"`
+	OrderID         string           `json:"order_id,omitempty"`
+	UsualSuggestion *UsualSuggestion `json:"usual_suggestion,omitempty"`
+	BlockedTools    []BlockedAttempt `json:"blocked_tools,omitempty"`
 	ToolCalls      int              `json:"tool_calls"`
 	ModelCalls     int              `json:"model_calls"`
 	Usage          Usage            `json:"usage"`
@@ -519,18 +548,19 @@ func (r *Runtime) RunTurn(ctx context.Context, req TurnRequest, emit func(Event)
 
 	toolCalls, modelCalls, usage, costUSD := budget.Snapshot()
 	res := TurnResult{
-		SessionID:      sess.SessionID,
-		Reply:          finalReply,
-		State:          sm.Current(),
-		Cart:           latestCart,
-		PendingPreview: sess.PendingPreview,
-		OrderID:        orderID,
-		BlockedTools:   sm.BlockedAttempts(),
-		ToolCalls:      toolCalls,
-		ModelCalls:     modelCalls,
-		Usage:          usage,
-		CostUSD:        costUSD,
-		StopReason:     stopReason,
+		SessionID:       sess.SessionID,
+		Reply:           finalReply,
+		State:           sm.Current(),
+		Cart:            latestCart,
+		PendingPreview:  sess.PendingPreview,
+		OrderID:         orderID,
+		UsualSuggestion: BuildUsualSuggestion(sess.ConfirmedOrders, req.Profile),
+		BlockedTools:    sm.BlockedAttempts(),
+		ToolCalls:       toolCalls,
+		ModelCalls:      modelCalls,
+		Usage:           usage,
+		CostUSD:         costUSD,
+		StopReason:      stopReason,
 	}
 	emit(Event{Type: EventFinal, Data: res})
 	return res, nil
@@ -744,6 +774,7 @@ func (r *Runtime) maybeHandleApproval(
 
 		summary := SummarizeToolResult(ToolPlaceOrder, rawOut)
 		emit(Event{Type: EventToolResult, Data: map[string]any{"name": ToolPlaceOrder, "summary": summary}})
+		emit(Event{Type: EventOrderTracking, Data: toOrderTrackingEvent(ord)})
 		msg := fmt.Sprintf("Order %s placed from %s! Total: %s. Status: %s (ETA ~%d min).", ord.OrderID, ord.RestaurantName, formatINR(ord.Pricing.PayableTotalPaise), ord.Status, ord.ETAMinutes)
 		emit(Event{Type: EventToken, Data: map[string]any{"text": msg}})
 		sess.Messages = append(sess.Messages, Message{Role: RoleAssistant, Content: msg})
@@ -875,14 +906,24 @@ func (r *Runtime) applyToolSuccessState(toolName string, raw json.RawMessage, se
 			recordConfirmedOrder(sess, o, r.clock())
 			sess.PendingPreview = nil
 			_ = sm.Transition(StateTrack)
+			emit(Event{Type: EventOrderTracking, Data: toOrderTrackingEvent(o)})
 			progressed = true
 		}
 	case ToolTrackOrder:
 		if sm.Current() != StateTrack {
 			_ = sm.Transition(StateTrack)
 		}
+		var o OrderSnapshot
+		if json.Unmarshal(raw, &o) == nil && o.OrderID != "" {
+			emit(Event{Type: EventOrderTracking, Data: toOrderTrackingEvent(o)})
+		}
 		progressed = true
 	case ToolCancelOrder:
+		var o OrderSnapshot
+		if json.Unmarshal(raw, &o) == nil && o.OrderID != "" {
+			o.Cancellable = false
+			emit(Event{Type: EventOrderTracking, Data: toOrderTrackingEvent(o)})
+		}
 		progressed = true
 	}
 	return progressed, cart, orderID
@@ -932,8 +973,9 @@ func buildModelMessages(sess *Session, cart *CartSnapshot, profile UserProfile, 
 	if sess.PendingPreview != nil {
 		ctxParts = append(ctxParts, fmt.Sprintf("pending_preview=%s state=%s high_value=%t", sess.PendingPreview.ConfirmationID, sess.PendingPreview.State, sess.PendingPreview.HighValue))
 	}
-	if len(prefs.UsualDishes) > 0 {
-		ctxParts = append(ctxParts, "usual_dishes="+strings.Join(prefs.UsualDishes, ", "))
+	usual := BuildUsualSuggestion(sess.ConfirmedOrders, profile)
+	if usual != nil && len(usual.Dishes) > 0 {
+		ctxParts = append(ctxParts, "usual_dishes="+strings.Join(usual.Dishes, ", "))
 	}
 	if sess.Summary != "" {
 		ctxParts = append(ctxParts, "prior_summary="+sess.Summary)
