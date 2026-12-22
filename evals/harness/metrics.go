@@ -104,10 +104,11 @@ type CostRates struct {
 	OutputPerMillionUSD float64
 }
 
-// DefaultCostRates provides conservative default token pricing for pre-run cost estimation.
+// DefaultCostRates matches official gemini-3.5-flash-lite paid-tier pricing (USD per 1M tokens).
+// Free tier is $0.00 (data used to improve products per Google terms).
 var DefaultCostRates = CostRates{
-	InputPerMillionUSD:  0.10,
-	OutputPerMillionUSD: 0.40,
+	InputPerMillionUSD:  0.30,
+	OutputPerMillionUSD: 2.50,
 }
 
 // EstimateCostUSD calculates estimated USD cost from token counts and rates.

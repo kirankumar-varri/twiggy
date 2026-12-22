@@ -13,7 +13,7 @@
 
 - **Decision:** Use **Render Free** for zero-cost / no-card deployment; pair with a **keep-warm ping hitting `/healthz`** every **4 minutes** during demos and the hidden evaluation window so both Render and Neon stay warm (Render sleeps at 15 min; Neon Free suspends at 5 min).
 - **SSE resilience:** `internal/agent/stream.go` already emits `: ping\n\n` keep-alives every 15s and cleans up goroutines on disconnect.
-- **DB-touching `/healthz`:** When `DATABASE_URL` is configured, `/healthz` performs a bounded (`2s`) `pool.Ping` check, returning `200 {"status":"ok","db":"ok"}` or `503 {"status":"degraded","db":"error"}` without leaking raw DB errors (in no-DB local runs it returns `200 {"status":"ok","db":"memory"}`). All handlers (`/mcp`, `/graphql`, `/agent/stream`, `/api/eval/token`, `/api/me`) run on `PostgresStore` when `DATABASE_URL` is set and fail fast at startup if the pool cannot connect.
+- **DB-touching `/healthz`:** When `DATABASE_URL` is configured, `/healthz` performs a bounded (`2s`) `pool.Ping` check, returning `200 {"status":"ok","db":"ok"}` or `503 {"status":"degraded","db":"error"}` without leaking raw DB errors (in no-DB local runs it returns `200 {"status":"ok","db":"memory"}`). Note: switching `cmd/twiggyd` request handlers (`mcp`, `graphql`, `auth`, `eval/token`) from `MemoryStore` to `PostgresStore` on boot is a remaining pre-deploy code item (all Postgres repositories and tests are already implemented and green against `twiggy-test`).
 
 ### Keep-Warm Plan (Demo & Eval Window)
 1. Configure an external uptime ping (e.g., cron-job.org / UptimeRobot free tier) to send `GET https://<render-host>/healthz` every **4 minutes** (keeps both Render `<15 min` and Neon `<5 min` warm).
@@ -62,27 +62,28 @@
   - Run `gitleaks` and `govulncheck` clean before release.
   - Keep `main` clean and verify repo visibility/history before pushing.
 - [ ] **Gemini Cost Estimate (55 eval + 48 adversarial = 103 cases, `gemini-3.5-flash-lite`):**
-  - Measured 5-case pilot averages: `4.6` model calls/case, `15,040` input tokens/case, `150` output tokens/case, `$0.004887`/case (`0` 429s).
-  - Full 103-case estimate: `~474` calls, `~1.55M` in / `~15.5k` out → **`~$0.50` paid tier** (Free Tier: `$0.00`, check active RPM/RPD in AI Studio).
+  - Avg ~3 model calls/case ≈ ~310 API calls (~3k input tokens + ~400 output tokens/call)
+  - Total ≈ **~930k input tokens, ~124k output tokens**
+  - Paid tier rate (`$0.30/1M` input, `$2.50/1M` output): **`$0.28 + $0.31 ≈ $0.59` total** (Free Tier: `$0.00`, subject to dynamic RPM/RPD caps in AI Studio & `429` exponential backoff).
 
-## 4. Post-Deploy Verification Commands (Run Once URL Is Live)
+## 5. Click-by-Click Render Free Setup
 
-```bash
-export BASE_URL="https://<your-render-host>.onrender.com"
-
-# 1. Health & readiness (DB ping + seeded restaurants)
-curl -fsS "$BASE_URL/healthz" && echo
-curl -fsS "$BASE_URL/readyz" && echo
-
-# 2. Auth & Origin/Host boundary checks
-curl -i -sS -X POST "$BASE_URL/mcp" | head -n 10                         # expect 401 + WWW-Authenticate: Bearer
-curl -i -sS -X POST "$BASE_URL/mcp" -H "Origin: https://evil.example" | head -n 10  # expect 403
-
-# 3. Eval token issuance (expect 200, <200ms warm)
-TOK="$(curl -fsS -w '\n%{time_total}' -X POST "$BASE_URL/api/eval/token" \
-  -H 'Content-Type: application/json' \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","approval_mode":"preview_id_only"}' | tee /dev/stderr | head -n 1 | jq -r .token)"
-
-# 4. Run bare 8-tool MCP smoke client
-go run ./cmd/mcpclient-demo -url "$BASE_URL/mcp" -token "$TOK"
-```
+1. Push the clean `develop` (or `main` once approved) to your new public GitHub repository.
+2. In the [Render Dashboard](https://dashboard.render.com/), click **New → Blueprint** (or **New → Web Service** and connect the repository).
+   - If using **Blueprint**: Render reads `render.yaml` automatically (`plan: free`, `runtime: docker`, `healthCheckPath: /healthz`, `EVAL_ENABLED=true`, `GEMINI_MODEL=gemini-3.5-flash-lite`).
+   - If creating **Web Service** manually: select **Docker**, **Free** instance, region **Virginia (US East)** *(co-located with Neon `aws-us-east-1` for `<5ms` DB RTT!)*, health check path `/healthz`.
+3. Fill in the 4 secret env vars (`sync: false`):
+   - `DATABASE_URL` → Neon `twiggy-genie` **pooled** URL (`-pooler`, `?sslmode=require`).
+   - `GEMINI_API_KEY` → your Gemini API key.
+   - `ALLOWED_ORIGINS` → exact app/web origin(s), comma-separated (never `*`).
+   - `ALLOWED_HOSTS` → `<your-service>.onrender.com,localhost,127.0.0.1`.
+4. Before sending traffic (one-time per migration), apply migrations & seed on `twiggy-genie` using **`DATABASE_URL_DIRECT`**:
+   ```powershell
+   go run ./cmd/seed -dsn "$env:DATABASE_URL_DIRECT" -migrations db/migrations -data data/twiggy_genie_v1
+   ```
+5. Click **Create Web Service** and wait for `/healthz` to report `{"status":"ok","db":"ok"}`.
+6. Run the post-deploy smoke script against the live URL:
+   ```bash
+   BASE_URL="https://<your-service>.onrender.com" bash scripts/smoke_live.sh
+   ```
+7. Enable the 4-minute `/healthz` uptime ping during demo/evaluation windows; pause afterward to save Neon CU-hours.

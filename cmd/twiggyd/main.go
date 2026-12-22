@@ -244,7 +244,7 @@ func main() {
 		Handler:           deps.handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      0, // SSE streams (/agent/stream) require no fixed server write deadline; per-turn context bounds execution.
 		IdleTimeout:       60 * time.Second,
 	}
 
