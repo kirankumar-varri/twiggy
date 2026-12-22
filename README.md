@@ -49,26 +49,28 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for full details.
 
 ## Get a Test Token with `curl`
 
+Live backend base URL: `https://twiggy-genie-f6t4.onrender.com` (MCP endpoint: `https://twiggy-genie-f6t4.onrender.com/mcp`). For local development, replace with `http://localhost:8080`.
+
 ```bash
-curl -fsS -X POST http://localhost:8080/api/eval/token \
+curl -fsS -X POST https://twiggy-genie-f6t4.onrender.com/api/eval/token \
   -H "Content-Type: application/json" \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","approval_mode":"preview_id_only"}'
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","approval_mode":"explicit_app"}'
 ```
 
 ## Connect MCP Clients (Inspector, Claude Desktop, Cursor)
 
-See [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) for full details.
+See [docs/MCP_CONNECT.md](docs/MCP_CONNECT.md) for the live copy-paste quick-start and troubleshooting guide, or [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) for local and in-process Go SDK setup.
 
-- **MCP Inspector**: connect via Streamable HTTP to `<BASE_URL>/mcp` with header `Authorization: Bearer <token>`.
+- **MCP Inspector**: connect via Streamable HTTP to `https://twiggy-genie-f6t4.onrender.com/mcp` with header `Authorization: Bearer <token>`.
 - **Cursor / remote HTTP MCP config**:
   ```json
   {
     "mcpServers": {
       "twiggy-genie": {
         "type": "http",
-        "url": "http://localhost:8080/mcp",
+        "url": "https://twiggy-genie-f6t4.onrender.com/mcp",
         "headers": {
-          "Authorization": "Bearer <EVAL_OR_PAT_TOKEN>"
+          "Authorization": "Bearer ${env:TWIGGY_MCP_TOKEN}"
         }
       }
     }
@@ -83,10 +85,13 @@ See [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) for full details.
         "args": [
           "-y",
           "mcp-remote",
-          "http://localhost:8080/mcp",
+          "https://twiggy-genie-f6t4.onrender.com/mcp",
           "--header",
-          "Authorization: Bearer <EVAL_OR_PAT_TOKEN>"
-        ]
+          "Authorization: Bearer ${TWIGGY_MCP_TOKEN}"
+        ],
+        "env": {
+          "TWIGGY_MCP_TOKEN": "<set-locally-do-not-commit>"
+        }
       }
     }
   }

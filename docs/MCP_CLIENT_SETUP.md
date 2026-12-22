@@ -3,7 +3,7 @@
 - **Endpoint:** `internal/mcp/**`
 - **Date:** 2026-12-21
 - **Status:** Implemented (official `github.com/modelcontextprotocol/go-sdk v1.9.1` Streamable HTTP transport)
-- **Transport:** Stateless Streamable HTTP at `<BASE_URL>/mcp` (e.g., `http://localhost:8080/mcp` locally or `https://<host>/mcp` deployed). Supports `POST` with `Accept: application/json, text/event-stream` and returns `application/json` responses (`Stateless: true`, `JSONResponse: true`). `GET` and `DELETE` return `405 Method Not Allowed` with `Allow: POST`. See [ADR 0004](ADR/0004-mcp-sdk-migration.md).
+- **Transport:** Stateless Streamable HTTP at `https://twiggy-genie-f6t4.onrender.com/mcp` (or `http://localhost:8080/mcp` locally). For the quick copy-paste guide and troubleshooting (DNS, `401`, `403`, cold starts), see [MCP_CONNECT.md](MCP_CONNECT.md). Supports `POST` with `Accept: application/json, text/event-stream` and returns `application/json` responses (`Stateless: true`, `JSONResponse: true`). `GET` and `DELETE` return `405 Method Not Allowed` with `Allow: POST`. See [ADR 0004](ADR/0004-mcp-sdk-migration.md).
 
 > **Security:** Never hardcode real bearer tokens in committed config files (`.cursor/mcp.json`, `claude_desktop_config.json`, scripts, or git history). Always pass tokens via environment variables and never log `Authorization` headers.
 
@@ -14,7 +14,7 @@
 Requires `EVAL_ENABLED=true` on the backend. Protected by stricter IP rate limiting and an active-eval-user cap (`EVAL_MAX_ACTIVE_USERS`) per ADR 0003 D4.
 
 ```bash
-export TWIGGY_BASE_URL="http://localhost:8080"
+export TWIGGY_BASE_URL="https://twiggy-genie-f6t4.onrender.com"
 
 curl -fsS -X POST "${TWIGGY_BASE_URL}/api/eval/token" \
   -H "Content-Type: application/json" \
@@ -81,8 +81,8 @@ npx @modelcontextprotocol/inspector --cli \
 ### Option A: Official Remote Custom Connector (HTTPS + OAuth)
 Official guide: Claude Help Center — *"Get started with custom connectors using remote MCP"* / Claude Platform Docs — *"Remote MCP servers"* (retrieved 2026-12-21).
 
-- Requires a **publicly reachable HTTPS** Streamable HTTP endpoint (e.g., `https://<host>/mcp`) and OAuth 2.0 (if auth is enabled).
-- In Claude Desktop (or claude.ai): open **Settings → Connectors** (or **Customize → Connectors**) → **Add Custom Connector** → paste `https://<host>/mcp` and complete authorization.
+- Requires a **publicly reachable HTTPS** Streamable HTTP endpoint (`https://twiggy-genie-f6t4.onrender.com/mcp`) and OAuth 2.0 (if auth is enabled).
+- In Claude Desktop (or claude.ai): open **Settings → Connectors** (or **Customize → Connectors**) → **Add Custom Connector** → paste `https://twiggy-genie-f6t4.onrender.com/mcp` and complete authorization.
 - Once added, custom connectors sync across Claude Desktop, web, and mobile clients on that account.
 
 ### Option B: `mcp-remote` Bridge (Bearer Token / `claude_desktop_config.json`)
@@ -97,7 +97,7 @@ Add to `claude_desktop_config.json`:
       "command": "npx",
       "args": [
         "mcp-remote",
-        "https://<host>/mcp",
+        "https://twiggy-genie-f6t4.onrender.com/mcp",
         "--header",
         "Authorization: Bearer ${TWIGGY_MCP_TOKEN}"
       ],
@@ -125,7 +125,7 @@ Official format supporting Streamable HTTP + Bearer header via environment varia
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "https://<host>/mcp",
+      "url": "https://twiggy-genie-f6t4.onrender.com/mcp",
       "headers": {
         "Authorization": "Bearer ${env:TWIGGY_MCP_TOKEN}"
       }
@@ -134,7 +134,7 @@ Official format supporting Streamable HTTP + Bearer header via environment varia
 }
 ```
 
-Ensure `TWIGGY_MCP_TOKEN` is exported in the environment from which Cursor is launched. For local development, replace `https://<host>/mcp` with `http://localhost:8080/mcp` (subject to server `Origin`/`Host` validation per `SEC-12`).
+Ensure `TWIGGY_MCP_TOKEN` is exported in the environment from which Cursor is launched. For local development, replace `https://twiggy-genie-f6t4.onrender.com/mcp` with `http://localhost:8080/mcp` (subject to server `Origin`/`Host` validation per `SEC-12`).
 
 ---
 

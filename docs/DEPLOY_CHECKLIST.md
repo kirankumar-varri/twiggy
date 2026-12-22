@@ -43,8 +43,8 @@
    - `DATABASE_URL` → Neon `twiggy-genie` **pooled** URL (`-pooler`, `?sslmode=require`).
    - `DATABASE_URL_DIRECT` → Neon `twiggy-genie` **direct** URL (non-pooled, `?sslmode=require`).
    - `GEMINI_API_KEY` → your Gemini API key.
-   - `ALLOWED_HOSTS` → `<your-service>.onrender.com` (no LAN IP, no wildcard).
-   - `ALLOWED_ORIGINS` → `https://<your-service>.onrender.com` (no LAN IP, no wildcard).
+   - `ALLOWED_HOSTS` → `twiggy-genie-f6t4.onrender.com` (no LAN IP, no wildcard).
+   - `ALLOWED_ORIGINS` → `https://twiggy-genie-f6t4.onrender.com` (no LAN IP, no wildcard).
    - *(Optional)* `GOOGLE_CLIENT_IDS` → comma-separated Google OAuth client IDs if enabling `POST /api/auth/google`.
 4. Run migrations & idempotent seed **once** against `DATABASE_URL_DIRECT` (from your machine or a one-off Render job):
    ```powershell
@@ -52,10 +52,10 @@
    ```
    Verify counts: `120` restaurants, `8` flagged, `3000` dishes (`2843` verified, `157` unknown), `29` findings.
 5. Wait for `/healthz` to return `200 {"status":"ok","db":"ok"}`.
-6. **Keep-warm plan (if staying on Free):** configure a free external uptime ping (e.g., cron-job.org / UptimeRobot) hitting `GET https://<your-service>.onrender.com/healthz` every **4 minutes** during demo and grading windows; pause it afterward to save Neon CU-hours.
+6. **Keep-warm plan (if staying on Free):** configure a free external uptime ping (e.g., cron-job.org / UptimeRobot) hitting `GET https://twiggy-genie-f6t4.onrender.com/healthz` every **4 minutes** during demo and grading windows; pause it afterward to save Neon CU-hours.
 7. **Post-deploy verification:**
    ```bash
-   BASE_URL="https://<your-service>.onrender.com" bash scripts/smoke_live.sh
+   BASE_URL="https://twiggy-genie-f6t4.onrender.com" bash scripts/smoke_live.sh
    ```
    Also confirm `/agent/stream` streams tokens without buffering and completes a 45s turn cleanly; if Render buffers or cuts off SSE, switch to the **Cloud Run (US East)** fallback.
 
@@ -72,8 +72,8 @@ Build **only after the Render URL is live**:
 ```powershell
 cd mobile
 npx eas login
-$env:EXPO_PUBLIC_API_URL = "https://<your-service>.onrender.com"
-$env:EXPO_PUBLIC_MCP_URL = "https://<your-service>.onrender.com/mcp"
+$env:EXPO_PUBLIC_API_URL = "https://twiggy-genie-f6t4.onrender.com"
+$env:EXPO_PUBLIC_MCP_URL = "https://twiggy-genie-f6t4.onrender.com/mcp"
 $env:EXPO_PUBLIC_USE_MOCK = "false"
 npx eas build --platform android --profile preview
 ```
