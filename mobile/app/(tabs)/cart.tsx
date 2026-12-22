@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import { formatPaise } from '../../src/domain/format.ts';
@@ -35,9 +35,11 @@ export default function CartScreen() {
     setRefreshing(false);
   }, [refreshCart]);
 
-  useEffect(() => {
-    refreshCart();
-  }, [refreshCart]);
+  useFocusEffect(
+    useCallback(() => {
+      refreshCart();
+    }, [refreshCart]),
+  );
 
   const updateQty = async (dishId: string, nextQty: number) => {
     setBusyDishId(dishId);

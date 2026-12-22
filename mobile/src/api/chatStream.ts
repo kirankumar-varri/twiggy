@@ -26,12 +26,18 @@ export interface AgentStreamEvent {
 export interface StreamFetchResponse {
   ok: boolean;
   status: number;
+  text?(): Promise<string>;
   body: {
     getReader(): {
       read(): Promise<{ done: boolean; value?: Uint8Array }>;
       releaseLock?(): void;
     };
   } | null;
+}
+
+export function createChatSessionId(): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `chat_${Date.now()}_${rand}`;
 }
 
 export type StreamFetchFn = (
@@ -176,6 +182,7 @@ export async function consumeSSEStream(
 
 export async function streamAgentChat(params: StreamAgentChatParams): Promise<void> {
   const fetchFn = params.fetchImpl ?? getExpoFetch();
+  const sessionId = params.sessionId?.trim() || createChatSessionId();
   const response = await fetchFn(params.url, {
     method: 'POST',
     headers: {
@@ -185,7 +192,7 @@ export async function streamAgentChat(params: StreamAgentChatParams): Promise<vo
     },
     body: JSON.stringify({
       message: params.message,
-      session_id: params.sessionId,
+      session_id: sessionId,
     }),
     signal: params.signal,
   });
@@ -202,10 +209,27 @@ export async function streamAgentChat(params: StreamAgentChatParams): Promise<vo
   }
 
   if (!response.ok || !response.body) {
-    const errorCode: ErrorCode = response.status === 429 ? 'RATE_LIMITED' : 'INTERNAL';
+    let detail = '';
+    if (typeof response.text === 'function') {
+      try {
+        const rawText = (await response.text()).trim();
+        if (rawText.length > 0 && rawText.length <= 240) {
+          detail = rawText;
+        }
+      } catch {
+        // Ignore error-body read failures.
+      }
+    }
+    const errorCode: ErrorCode =
+      response.status === 400
+        ? 'VALIDATION_ERROR'
+        : response.status === 429
+          ? 'RATE_LIMITED'
+          : 'INTERNAL';
+    const message = detail ? `Chat stream failed (${response.status}): ${detail}` : `Chat stream failed (${response.status}).`;
     params.onEvent({
       type: 'error',
-      data: { code: errorCode, message: `Chat stream failed (${response.status}).` },
+      data: { code: errorCode, message },
       rawData: JSON.stringify({ code: errorCode, status: response.status }),
     });
     return;

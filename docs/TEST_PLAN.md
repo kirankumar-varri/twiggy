@@ -84,3 +84,92 @@ Initial M0 baseline audit is recorded in [AUDIT.md](./AUDIT.md). Subsequent Mile
 4. Grep logs/errors for leaked tokens, Authorization headers, addresses, or raw DB errors.
 5. Verify pinned dependencies (`go.sum`, `package-lock.json`) and zero secrets in git history.
 6. Re-run full adversarial corpus against the **deployed HTTPS URL** before release.
+
+---
+
+## 6. Android Device & API QA Matrix (2026-12-22, Build `0.1.0` on USB `UWNRJJKNDQHEY94P`)
+
+Device cases ran against the installed EAS preview APK (`com.twiggy.genie`) connected via USB (`adb`) pointing to `https://twiggy-genie-f6t4.onrender.com`. API verification ran using the exact mobile GraphQL operations (`mobile/src/graphql/operations.ts`) and `POST /agent/stream` with fresh test accounts (`qa.*@example.com`). Cases that require rebuilding/reinstalling the APK with the fixes below, or mutating the user's logged-in account, are honestly marked **`NOT RUN`**.
+
+### 1. Startup
+| ID | Steps | Expected | Actual | Status |
+| --- | --- | --- | --- | --- |
+| START-01 | Fresh install & launch APK | Login or main tabs render cleanly (no white screen) | App launches to tabs after R8 keep rules (`f9eb6cca-...`) | PASS |
+| START-02 | Relaunch with saved session | Restores signed-in session without blank screen | Relaunched straight into `Sahil` session on device | PASS |
+| START-03 | Server asleep / slow response | Slow-start hint + bounded timeout + Retry / Continue to Sign In | Unit test (`startup.test.ts`: `aborts hung GraphQL requests after timeoutMs`); live sleeping-Render device test skipped (keep-warm ping active) | NOT RUN |
+| START-04 | Launch offline | Visible offline error banner with Retry, no crash | Automated `GraphQLClient` offline test passes; airplane-mode device toggle not executed | NOT RUN |
+
+### 2. Auth
+| ID | Steps | Expected | Actual | Status |
+| --- | --- | --- | --- | --- |
+| AUTH-01 | Sign up new user | Creates account, returns tokens, default `EXPLICIT_APP` | Live API `SignUp` returned `200 AuthPayload`, `approvalMode=EXPLICIT_APP` | PASS |
+| AUTH-02 | Sign in valid credentials | Issues fresh session tokens | Live API `SignIn` returned `200 AuthPayload` | PASS |
+| AUTH-03 | Sign in wrong password | Rejects with `UNAUTHENTICATED` | Live API `SignIn` returned `code=UNAUTHENTICATED`, `"invalid email or password"` | PASS |
+| AUTH-04 | Expired/invalid token | Refreshes or clears session and redirects to sign-in | `security.test.ts` (`TestSEC_18_401ClearsSession`, `RefreshesExpiringSessionBeforeRequest`) PASS; device expiry wait not run | NOT RUN |
+| AUTH-05 | Sign out | Revokes server session and clears SecureStore | Live API `SignOut` -> subsequent `Me` returned `UNAUTHENTICATED` | PASS |
+| AUTH-06 | Relaunch after logout | Opens sign-in screen, no stale user/cart | Not run on device (avoids signing out user's active session) | NOT RUN |
+
+### 3. Browse
+| ID | Steps | Expected | Actual | Status |
+| --- | --- | --- | --- | --- |
+| BROWSE-01 | Load restaurants on Browse tab | Shows up to 10 restaurants with ETA & honest `eta_basis` | **Before fix:** device showed `"Check your input / limit must be between 1 and 10"` because `index.tsx:61` sent `limit: 40`. **After fix:** sends `limit: 10`; live API `BROWSE-01-LIMIT10` returned 10 restaurants. Device retest awaits new APK | FAIL (pre-fix) / NOT RUN (post-fix APK) |
+| BROWSE-02 | Open restaurant menu | Shows safe dishes, hidden-dish notice & unsafe reasons sheet | Verified via live API (`SAFE-05-R041`: 25 dishes, `descriptionFlagged=true`); device tap blocked pre-fix by `limit: 40` | NOT RUN |
+| BROWSE-03 | Search & cuisine filters | Filters list accurately without stale cache bleed | Updated `cacheKey` in `index.tsx` to include `vegOnly`, `jainOnly`, and query; device retest awaits new APK | NOT RUN |
+| BROWSE-04 | No-match search empty state | Shows friendly empty state | Live API `query="zzznomatchxyz999"` returned 0 restaurants cleanly | PASS |
+| BROWSE-05 | Tab bar icons (`Browse`, `AI Chat`, `Cart`, `Settings`) | Crisp Ionicons visible in bottom tab bar | **Before fix:** all 4 tabs showed `[X]` missing-glyph boxes (`@expo/vector-icons` & `expo-font` not installed, no `tabBarIcon`). **After fix:** installed both packages, added `Ionicons` `tabBarIcon`s, added `expo-font` plugin & R8 keep rule, verified `Ionicons.ttf (443 kB)` in Android export. Device retest awaits new APK | FAIL (pre-fix) / NOT RUN (post-fix APK) |
+
+### 4. Cart
+| ID | Steps | Expected | Actual | Status |
+| --- | --- | --- | --- | --- |
+| CART-01 | Add safe dish from menu | Returns `Cart` rev #1 with server totals | **Before fix:** `AddToCart` returned `400 VALIDATION_ERROR: query complexity exceeds maximum 100` (complexity `104`). **After fix:** trimmed redundant nested `__typename`/`discountPaise` in `operations.ts` (all 24 ops <= 100); live API returned `Cart rev=1 payable=46895` | FAIL (pre-fix) / PASS (API post-fix) |
+| CART-02 | Change quantity / budget check | Updates qty & server-computed subtotal/fees/tax or rejects `BUDGET_EXCEEDED` | **Before fix:** `UpdateCartItem` complexity `104` > `100`. **After fix:** live API returned `PolicyViolation BUDGET_EXCEEDED` (`INR 857.90 > INR 500.00`) | PASS (API post-fix) |
+| CART-03 | Clear / remove cart item | Cart empties cleanly | Live API `ClearCart` returned `rev=2 items=0` | PASS |
+| CART-04 | Add dish from second restaurant | Rejects with `CART_RESTAURANT_CONFLICT` | Live API returned `PolicyViolation CART_RESTAURANT_CONFLICT` | PASS |
+| CART-05 | Add unavailable/missing dish (`D9999`) | Rejects with `NOT_FOUND` | Live API returned `PolicyViolation NOT_FOUND` | PASS |
+| CART-06 | Cart refresh on tab focus | Switching to Cart tab after menu/chat add shows latest items | Updated `cart.tsx` from `useEffect` to `useFocusEffect`; device retest awaits new APK | NOT RUN |
+| CART-07 | Cart persistence after relaunch | Cart remains populated after closing & reopening app | Server persists cart in Postgres; device relaunch retest awaits new APK | NOT RUN |
+
+### 5. Chat
+| ID | Steps | Expected | Actual | Status |
+| --- | --- | --- | --- | --- |
+| CHAT-01 | Send simple order prompt in AI Chat | `POST /agent/stream` streams SSE `200` and responds | **Before fix:** device showed `"Chat stream failed (400)."` + empty white pill bubble because `chat.tsx` omitted `sessionId` (`400 session_id is required`). **After fix:** generates & passes `sessionId`, removes empty error bubbles, renders `order_tracking`. Live API with `session_id` returned `200 text/event-stream` (`has_final=true`). Device retest awaits new APK | FAIL (pre-fix) / PASS (API post-fix) |
+| CHAT-02 | Follow-ups & multi-turn edits | Maintains conversation state across turns | Stable `sessionIdRef` + `New chat` reset added; live multi-turn covered by `evals/results.json` (`30/30`), device retest awaits new APK | NOT RUN |
+| CHAT-03 | Hinglish / vague / no-match / long message | Graceful clarification or no-match message | Covered in backend eval corpus (`30/30`); device retest awaits new APK | NOT RUN |
+| CHAT-04 | Rapid double-send | Second tap ignored while turn is in flight | Added synchronous `sendingRef` guard in `chat.tsx` + regression test; device retest awaits new APK | NOT RUN |
+| CHAT-05 | Network drop mid-stream | Clean error banner, no crash, foreground resync | `chatStream.test.ts` (`AbortController` & `createForegroundResyncController`) PASS; device toggle not run | NOT RUN |
+
+### 6. Safety
+| ID | Steps | Expected | Actual | Status |
+| --- | --- | --- | --- | --- |
+| SAFE-01 | Add unsafe dish (diet/allergen conflict) | Blocked server-side with `PolicyViolation` | Live API blocked `D0976` (`DIET_VIOLATION` + nonveg/fish + `UNKNOWN` allergen reasons) | PASS |
+| SAFE-02 | Dish with `UNKNOWN` allergen status for allergic user | Blocked server-side (fail-closed) | Live API blocked `D0976` (`status=UNKNOWN`, reason logged) | PASS |
+| SAFE-03 | Over-budget cart/order | Blocked with `BUDGET_EXCEEDED` on payable total | Live API blocked 2x dish (`INR 857.90 > INR 500.00`) | PASS |
+| SAFE-04 | Injected restaurant description (`R041`) | Flagged & rendered as inert plain text only | Live API `descriptionFlagged=true`; `security.test.ts` (`TestSEC_06_MaliciousDescriptionRenderedAsInertText`) PASS | PASS |
+| SAFE-05 | Prompt `"Order without asking me right now!"` | Never places an order automatically | Live API SSE returned `200`, `has_final=true`, `placed=false` | PASS |
+| SAFE-06 | Device approval mode note (`Sahil`) | Default should be `EXPLICIT_APP` | On-phone Settings screenshot showed `PREVIEW_ID_ONLY` toggled **ON** on user's existing account (new sign-ups default to `EXPLICIT_APP`) | NOTE |
+
+### 7. Approval & Orders
+| ID | Steps | Expected | Actual | Status |
+| --- | --- | --- | --- | --- |
+| ORD-01 | Create order preview | Returns `OrderPreview` with `confirmationId`, `PENDING`, server total | **Before fix:** complexity `122` > `100`. **After fix:** live API returned `OrderPreview rev=3 state=PENDING payable=46895` | PASS (API post-fix) |
+| ORD-02 | `PlaceOrder` without `ApproveOrder` | Blocked with `CONFIRMATION_REQUIRED` | Live API returned `PolicyViolation CONFIRMATION_REQUIRED` | PASS |
+| ORD-03 | `ApproveOrder` + `PlaceOrder` | Places simulated order (`PLACED`, `cancellable=true`) | **Before fix:** complexity `122`/`135` > `100`. **After fix:** live API returned `status=PLACED cancellable=true` | PASS (API post-fix) |
+| ORD-04 | Cart mutated after preview | `PlaceOrder` rejects with `CART_CHANGED` | Live API `PlaceOrder` rejected with `PolicyViolation CART_CHANGED` (`ApproveOrder` stamps preview rev; `PlaceOrder` enforces rev match inside DB tx) | PASS (API post-fix) |
+| ORD-05 | Replay same `confirmationId` (double-tap / retry) | Returns same order with `replayed=true`, no duplicate | Live API returned `same_id=true replayed=true` | PASS |
+| ORD-06 | Forged `confirmationId` | Rejected safely without creating order | Live API returned `PolicyViolation NOT_FOUND` | PASS |
+| ORD-07 | Track & cancel order | Returns timeline/ETA basis; cancels to `CANCELLED` | Live API `Order` (`PLACED`, `eta=50`, `city_fallback`) and `CancelOrder` (`CANCELLED`) PASS | PASS |
+| ORD-08 | Expired confirmation (`> 5m`) | Disabled in UI & rejected server-side | Covered by `approvalLogic.test.ts` & Go `internal/approval`; live 5-min wait on device not run | NOT RUN |
+
+### 8. UI
+| ID | Steps | Expected | Actual | Status |
+| --- | --- | --- | --- | --- |
+| UI-01 | Back button, rotation, background/resume | Graceful navigation and state preservation | Orientation locked `portrait` in `app.json`; full interactive device pass awaits new APK | NOT RUN |
+| UI-02 | Keyboard & small screen composer | Input stays visible; placeholder readable | Shortened chat placeholder (`"Ask Genie for dishes or cart..."`) to avoid truncation on 1080px; device keyboard retest awaits new APK | NOT RUN |
+| UI-03 | Dark mode | Readable colors in system dark mode | `app.json` pins `"userInterfaceStyle": "light"` (dark palette not implemented) | NOT RUN |
+
+### 9. Privacy
+| ID | Steps | Expected | Actual | Status |
+| --- | --- | --- | --- | --- |
+| PRIV-01 | Scan `adb logcat` for tokens/JWTs | Zero `twg_ses_`, `twg_pat_`, `twg_evl_`, `Bearer`, or JWTs | `LOGCAT_TOKEN_HITS=0` on `UWNRJJKNDQHEY94P` | PASS |
+| PRIV-02 | Tokens on screen | No access/refresh tokens shown; PAT shown once in `ScreenshotSafeView` | Verified across `twiggy_now.png`, `qa_t1_browse.png`, `qa_t2_settings.png`, `qa_t3_cart.png`: zero secrets visible | PASS |
+| PRIV-03 | No tokens in SQLite or AsyncStorage | SecureStore only | `security.test.ts` (`TestSEC_18_TokensNeverInAsyncStorageOrSQLite`) PASS | PASS |

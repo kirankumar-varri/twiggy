@@ -61,17 +61,14 @@ const DISH_FIELDS = `
 `;
 
 const PRICE_BREAKDOWN_FIELDS = `
-  __typename
   itemsSubtotalPaise
   packagingFeePaise
   deliveryFeePaise
   taxPaise
-  discountPaise
   payableTotalPaise
 `;
 
 const CART_ITEM_FIELDS = `
-  __typename
   dishId
   name
   quantity
@@ -79,6 +76,13 @@ const CART_ITEM_FIELDS = `
   lineTotalPaise
   safe
   unsafeReasons
+`;
+
+const ORDER_ITEM_SUMMARY_FIELDS = `
+  dishId
+  name
+  quantity
+  lineTotalPaise
 `;
 
 const CART_FIELDS = `
@@ -115,13 +119,11 @@ const DOMAIN_ERROR_FIELDS = `
 const ORDER_PREVIEW_FIELDS = `
   __typename
   confirmationId
-  cartId
   cartRevision
-  restaurantId
   restaurantName
   addressLabel
   items {
-    ${CART_ITEM_FIELDS}
+    ${ORDER_ITEM_SUMMARY_FIELDS}
   }
   pricing {
     ${PRICE_BREAKDOWN_FIELDS}
@@ -133,6 +135,24 @@ const ORDER_PREVIEW_FIELDS = `
   expiresAt
 `;
 
+const ORDER_MUTATION_FIELDS = `
+  __typename
+  id
+  restaurantName
+  status
+  items {
+    ${ORDER_ITEM_SUMMARY_FIELDS}
+  }
+  pricing {
+    ${PRICE_BREAKDOWN_FIELDS}
+  }
+  etaMinutes
+  etaBasis
+  cancellable
+  replayed
+  createdAt
+`;
+
 const ORDER_FIELDS = `
   __typename
   id
@@ -140,7 +160,7 @@ const ORDER_FIELDS = `
   restaurantName
   status
   items {
-    ${CART_ITEM_FIELDS}
+    ${ORDER_ITEM_SUMMARY_FIELDS}
   }
   pricing {
     ${PRICE_BREAKDOWN_FIELDS}
@@ -150,7 +170,6 @@ const ORDER_FIELDS = `
   cancellable
   replayed
   events {
-    __typename
     status
     note
     occurredAt
@@ -360,7 +379,7 @@ export const OPERATIONS = {
     mutation PlaceOrder($confirmationId: ID!, $acknowledgeHighValue: Boolean) {
       placeOrder(confirmationId: $confirmationId, acknowledgeHighValue: $acknowledgeHighValue) {
         ... on Order {
-          ${ORDER_FIELDS}
+          ${ORDER_MUTATION_FIELDS}
         }
         ... on PolicyViolation {
           ${POLICY_VIOLATION_FIELDS}
@@ -372,7 +391,7 @@ export const OPERATIONS = {
     mutation CancelOrder($orderId: ID!) {
       cancelOrder(orderId: $orderId) {
         ... on Order {
-          ${ORDER_FIELDS}
+          ${ORDER_MUTATION_FIELDS}
         }
         ... on DomainError {
           ${DOMAIN_ERROR_FIELDS}

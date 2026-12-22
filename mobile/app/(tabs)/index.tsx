@@ -26,6 +26,7 @@ import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
 import { COLORS } from '../../src/theme/colors.ts';
 
 const CUISINES = ['All', 'South Indian', 'North Indian', 'Biryani', 'Seafood', 'Chinese', 'Desserts'];
+const SEARCH_RESTAURANTS_LIMIT = 10;
 
 export default function DiscoveryScreen() {
   const { client, cache, user } = useApp();
@@ -45,7 +46,8 @@ export default function DiscoveryScreen() {
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
       setError(null);
-      const cacheKey = `list_${cuisine}_${openOnly ? 'open' : 'all'}`;
+      const normalizedQuery = query.trim().toLowerCase() || 'all';
+      const cacheKey = `list_${cuisine}_${openOnly ? 'open' : 'all'}_${vegOnly ? 'veg' : 'any'}_${jainOnly ? 'jain' : 'any'}_${normalizedQuery}`;
       const cached = await cache.getRestaurantsWithMeta(cacheKey).catch(() => null);
       if (cached && cached.value.length > 0 && !isRefresh) {
         setRestaurants(cached.value);
@@ -58,7 +60,7 @@ export default function DiscoveryScreen() {
             openOnly: openOnly || null,
             vegOnly: vegOnly || null,
             jainOnly: jainOnly || null,
-            limit: 40,
+            limit: SEARCH_RESTAURANTS_LIMIT,
           },
         });
         setRestaurants(data.searchRestaurants);

@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
+  createChatSessionId,
   createForegroundResyncController,
   streamAgentChat,
   type AgentStreamEvent,
@@ -40,7 +41,16 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   text: string;
   tools: ToolTraceItem[];
-  card?: { kind: 'cart_updated'; revision?: number } | { kind: 'approval_required' };
+  card?:
+    | { kind: 'cart_updated'; revision?: number }
+    | { kind: 'approval_required' }
+    | {
+        kind: 'order_tracking';
+        orderId: string;
+        status: string;
+        etaMinutes?: number;
+        cancellable?: boolean;
+      };
 }
 
 const QUICK_REPLIES = [
@@ -65,6 +75,8 @@ export default function ChatScreen() {
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<ErrorPresentation | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const sendingRef = useRef(false);
+  const sessionIdRef = useRef<string>(createChatSessionId());
   const scrollRef = useRef<ScrollView | null>(null);
   const resyncActionRef = useRef<() => Promise<void>>(async () => undefined);
   resyncActionRef.current = async () => {
@@ -98,8 +110,23 @@ export default function ChatScreen() {
   const handleCancel = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    sendingRef.current = false;
     resyncRef.current.setStreamActive(false);
     setStreaming(false);
+  };
+
+  const handleNewChat = () => {
+    if (sendingRef.current) return;
+    sessionIdRef.current = createChatSessionId();
+    setError(null);
+    setMessages([
+      {
+        id: 'welcome',
+        role: 'assistant',
+        text: 'Tell me what you feel like eating. I respect your saved diet, allergen, and budget rules, and I will always ask before placing an order.',
+        tools: [],
+      },
+    ]);
   };
 
   const handleEvent = (assistantId: string, event: AgentStreamEvent) => {
@@ -158,16 +185,34 @@ export default function ChatScreen() {
       return;
     }
 
+    if (event.type === 'order_tracking') {
+      const orderId = typeof event.data.order_id === 'string' ? event.data.order_id : '';
+      const status = typeof event.data.status === 'string' ? event.data.status : 'UPDATED';
+      const etaMinutes = typeof event.data.eta_minutes === 'number' ? event.data.eta_minutes : undefined;
+      const cancellable = typeof event.data.cancellable === 'boolean' ? event.data.cancellable : undefined;
+      if (orderId) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? { ...m, card: { kind: 'order_tracking', orderId, status, etaMinutes, cancellable } }
+              : m,
+          ),
+        );
+      }
+      return;
+    }
+
     if (event.type === 'error') {
       const code = typeof event.data.code === 'string' ? event.data.code : 'INTERNAL';
       const msg = typeof event.data.message === 'string' ? event.data.message : undefined;
+      setMessages((prev) => prev.filter((m) => m.id !== assistantId || m.text.length > 0 || m.tools.length > 0));
       setError(getErrorPresentation(code, msg));
     }
   };
 
   const sendMessage = async (rawText: string) => {
     const trimmed = rawText.trim();
-    if (!trimmed || streaming) return;
+    if (!trimmed || sendingRef.current || streaming) return;
 
     setError(null);
     setInput('');
@@ -177,6 +222,7 @@ export default function ChatScreen() {
       return;
     }
 
+    sendingRef.current = true;
     const userId = `u_${Date.now()}`;
     const assistantId = `a_${Date.now() + 1}`;
     setMessages((prev) => [
@@ -205,17 +251,21 @@ export default function ChatScreen() {
             : m,
         ),
       );
+      sendingRef.current = false;
       return;
     }
 
     if (!apiBaseUrl.trim()) {
       setMessages((prev) => prev.filter((m) => m.id !== assistantId));
       setError(getApiNotConfiguredPresentation());
+      sendingRef.current = false;
       return;
     }
 
     const token = await tokenStore.getAccessToken();
     if (!token) {
+      setMessages((prev) => prev.filter((m) => m.id !== assistantId));
+      sendingRef.current = false;
       await signOut();
       return;
     }
@@ -230,6 +280,7 @@ export default function ChatScreen() {
       await streamAgentChat({
         url: streamUrl,
         accessToken: token,
+        sessionId: sessionIdRef.current,
         message: trimmed,
         signal: controller.signal,
         onUnauthorized: async () => {
@@ -245,6 +296,7 @@ export default function ChatScreen() {
       }
     } finally {
       abortRef.current = null;
+      sendingRef.current = false;
       resyncRef.current.setStreamActive(false);
       setStreaming(false);
     }
@@ -314,11 +366,27 @@ export default function ChatScreen() {
                 <Text style={styles.inlineCardAction}>Review & confirm in Checkout</Text>
               </Pressable>
             ) : null}
+
+            {msg.card?.kind === 'order_tracking' ? (
+              <Pressable
+                style={[styles.inlineCard, styles.trackingCard]}
+                onPress={() => router.push({ pathname: '/orders/[id]', params: { id: msg.card!.kind === 'order_tracking' ? msg.card!.orderId : '' } })}
+              >
+                <Text style={styles.inlineCardTitle}>
+                  Order {msg.card.status}
+                  {msg.card.etaMinutes ? ` • ETA ${msg.card.etaMinutes}m` : ''}
+                </Text>
+                <Text style={styles.inlineCardAction}>Track order</Text>
+              </Pressable>
+            ) : null}
           </View>
         ))}
       </ScrollView>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.quickRow} contentContainerStyle={styles.quickContent}>
+        <Pressable style={styles.quickChip} onPress={handleNewChat} disabled={streaming}>
+          <Text style={styles.quickText}>New chat</Text>
+        </Pressable>
         {QUICK_REPLIES.map((prompt) => (
           <Pressable key={prompt} style={styles.quickChip} onPress={() => sendMessage(prompt)} disabled={streaming}>
             <Text style={styles.quickText}>{prompt}</Text>
@@ -331,7 +399,7 @@ export default function ChatScreen() {
           style={styles.input}
           value={input}
           onChangeText={setInput}
-          placeholder="Ask Genie to find dishes or update your cart..."
+          placeholder="Ask Genie for dishes or cart..."
           placeholderTextColor={COLORS.textMuted}
           editable={!streaming}
           onSubmitEditing={() => sendMessage(input)}
@@ -397,6 +465,10 @@ const styles = StyleSheet.create({
   approvalCard: {
     borderColor: COLORS.warning,
     backgroundColor: COLORS.warningSoft,
+  },
+  trackingCard: {
+    borderColor: COLORS.info,
+    backgroundColor: COLORS.infoSoft,
   },
   inlineCardTitle: { fontSize: 13, fontWeight: '700', color: COLORS.text },
   inlineCardAction: { fontSize: 12, fontWeight: '700', color: COLORS.primary },
