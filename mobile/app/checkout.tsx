@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -33,10 +33,12 @@ import type {
   PreviewOrderResult,
 } from '../src/graphql/types.ts';
 import { GraphQLClientError } from '../src/api/graphqlClient.ts';
-import { COLORS } from '../src/theme/colors.ts';
+import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../src/theme/colors.ts';
 
 export default function CheckoutScreen() {
   const { client, refreshCart } = useApp();
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
@@ -151,7 +153,8 @@ export default function CheckoutScreen() {
   if (loading && !approvalState.preview) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+        <ActivityIndicator size="large" color={colors.primaryText} />
+        <Text style={styles.loadingText}>Adding up your bill…</Text>
       </View>
     );
   }
@@ -171,22 +174,32 @@ export default function CheckoutScreen() {
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Delivery Address</Text>
         {addresses.length === 0 ? (
-          <Pressable onPress={() => router.push('/profile')}>
+          <Pressable
+            style={({ pressed }) => [styles.emptyAddrBtn, pressed && styles.pressed]}
+            onPress={() => router.push('/profile')}
+          >
             <Text style={styles.linkText}>Add a delivery address in Profile</Text>
           </Pressable>
         ) : (
-          addresses.map((addr) => (
-            <Pressable
-              key={addr.id}
-              style={[styles.addrOption, selectedAddressId === addr.id && styles.addrSelected]}
-              onPress={() => fetchAddressesAndPreview(addr.id)}
-            >
-              <Text style={styles.addrLabel}>{addr.label}</Text>
-              <Text style={styles.meta}>
-                {addr.line1}, {addr.city}
-              </Text>
-            </Pressable>
-          ))
+          addresses.map((addr) => {
+            const selected = selectedAddressId === addr.id;
+            return (
+              <Pressable
+                key={addr.id}
+                style={({ pressed }) => [
+                  styles.addrOption,
+                  selected && styles.addrSelected,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => fetchAddressesAndPreview(addr.id)}
+              >
+                <Text style={styles.addrLabel}>{addr.label}</Text>
+                <Text style={styles.meta}>
+                  {addr.line1}, {addr.city}
+                </Text>
+              </Pressable>
+            );
+          })
         )}
       </View>
 
@@ -195,13 +208,13 @@ export default function CheckoutScreen() {
           <Text style={styles.cardTitle}>Order Preview</Text>
           <Text style={styles.restaurant}>{preview.restaurantName}</Text>
           <Text style={styles.meta}>
-            ETA {preview.etaMinutes} min ({formatEtaBasis(preview.etaBasis)})  |  Cart rev #{preview.cartRevision}
+            ETA {preview.etaMinutes} min ({formatEtaBasis(preview.etaBasis)})  •  Cart rev #{preview.cartRevision}
           </Text>
           <View style={styles.divider} />
           {preview.items.map((item) => (
             <View key={item.dishId} style={styles.row}>
               <Text style={styles.itemText}>
-                {item.quantity} x {item.name}
+                {item.quantity} × {item.name}
               </Text>
               <Text style={styles.amount}>{formatPaise(item.lineTotalPaise)}</Text>
             </View>
@@ -217,7 +230,10 @@ export default function CheckoutScreen() {
             </Text>
           ) : null}
 
-          <Pressable style={styles.primaryBtn} onPress={() => setSheetVisible(true)}>
+          <Pressable
+            style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+            onPress={() => setSheetVisible(true)}
+          >
             <Text style={styles.primaryBtnText}>Review & Approve Order</Text>
           </Pressable>
         </View>
@@ -235,51 +251,66 @@ export default function CheckoutScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
-  content: { padding: 14, gap: 12 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
-    gap: 8,
-  },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: COLORS.text },
-  restaurant: { fontSize: 15, fontWeight: '700', color: COLORS.text },
-  meta: { fontSize: 12, color: COLORS.textMuted },
-  linkText: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
-  addrOption: {
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 8,
-    padding: 10,
-    gap: 2,
-  },
-  addrSelected: { borderColor: COLORS.primary, backgroundColor: COLORS.primarySoft },
-  addrLabel: { fontSize: 14, fontWeight: '700', color: COLORS.text },
-  divider: { height: 1, backgroundColor: COLORS.border, marginVertical: 4 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  itemText: { fontSize: 14, color: COLORS.text, flex: 1, paddingRight: 8 },
-  amount: { fontSize: 14, color: COLORS.text },
-  totalLabel: { fontSize: 15, fontWeight: '700', color: COLORS.text },
-  totalValue: { fontSize: 16, fontWeight: '800', color: COLORS.primary },
-  highValueNote: {
-    fontSize: 12,
-    color: COLORS.warning,
-    backgroundColor: COLORS.warningSoft,
-    padding: 8,
-    borderRadius: 8,
-    fontWeight: '600',
-  },
-  primaryBtn: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 10,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 6,
-  },
-  primaryBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.bg },
+    content: { padding: SPACING.lg, gap: SPACING.md, paddingBottom: SPACING.xxl },
+    center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg, gap: SPACING.sm },
+    loadingText: { fontSize: 14, color: colors.textMuted },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: RADIUS.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: SPACING.lg,
+      gap: SPACING.sm,
+    },
+    cardTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
+    restaurant: { fontSize: 15, fontWeight: '700', color: colors.text },
+    meta: { fontSize: 12, color: colors.textMuted },
+    emptyAddrBtn: {
+      backgroundColor: colors.primarySoft,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+      borderRadius: RADIUS.sm,
+      padding: 12,
+      alignItems: 'center',
+    },
+    linkText: { fontSize: 13, fontWeight: '700', color: colors.primaryText },
+    addrOption: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: RADIUS.sm,
+      padding: 11,
+      gap: 2,
+    },
+    addrSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+    addrLabel: { fontSize: 14, fontWeight: '700', color: colors.text },
+    divider: { height: 1, backgroundColor: colors.border, marginVertical: 4 },
+    row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    itemText: { fontSize: 14, color: colors.text, flex: 1, paddingRight: 8 },
+    amount: { fontSize: 14, color: colors.text, fontVariant: ['tabular-nums'] },
+    totalLabel: { fontSize: 15, fontWeight: '700', color: colors.text },
+    totalValue: { fontSize: 16, fontWeight: '800', color: colors.primaryText, fontVariant: ['tabular-nums'] },
+    highValueNote: {
+      fontSize: 12,
+      color: colors.warningText,
+      backgroundColor: colors.warningSoft,
+      borderWidth: 1,
+      borderColor: colors.warningBorder,
+      padding: 9,
+      borderRadius: RADIUS.sm,
+      fontWeight: '600',
+    },
+    primaryBtn: {
+      backgroundColor: colors.primary,
+      borderRadius: RADIUS.md,
+      paddingVertical: 14,
+      alignItems: 'center',
+      marginTop: 6,
+    },
+    primaryBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 15 },
+    pressed: { opacity: 0.85 },
+  });
+}

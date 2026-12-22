@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -21,12 +21,14 @@ import {
 } from '../../src/errors/errorMap.ts';
 import type { AuthPayload } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
-import { COLORS } from '../../src/theme/colors.ts';
+import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai'];
 
 export default function SignUpScreen() {
   const { client, setSession, isApiConfigured, isMockMode } = useApp();
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -95,7 +97,7 @@ export default function SignUpScreen() {
             value={name}
             onChangeText={setName}
             placeholder="Your name"
-            placeholderTextColor={COLORS.textMuted}
+            placeholderTextColor={colors.textMuted}
           />
 
           <Text style={styles.label}>Email</Text>
@@ -106,7 +108,7 @@ export default function SignUpScreen() {
             autoCapitalize="none"
             keyboardType="email-address"
             placeholder="you@example.com"
-            placeholderTextColor={COLORS.textMuted}
+            placeholderTextColor={colors.textMuted}
           />
 
           <Text style={styles.label}>Password (min 8 chars)</Text>
@@ -116,24 +118,43 @@ export default function SignUpScreen() {
             onChangeText={setPassword}
             secureTextEntry
             placeholder="Create password"
-            placeholderTextColor={COLORS.textMuted}
+            placeholderTextColor={colors.textMuted}
           />
 
           <Text style={styles.label}>City</Text>
           <View style={styles.chips}>
-            {CITIES.map((item) => (
-              <Pressable
-                key={item}
-                onPress={() => setCity(item)}
-                style={[styles.chip, city === item && styles.chipActive]}
-              >
-                <Text style={[styles.chipText, city === item && styles.chipTextActive]}>{item}</Text>
-              </Pressable>
-            ))}
+            {CITIES.map((item) => {
+              const active = city === item;
+              return (
+                <Pressable
+                  key={item}
+                  onPress={() => setCity(item)}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    active && styles.chipActive,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>{item}</Text>
+                </Pressable>
+              );
+            })}
           </View>
 
-          <Pressable style={[styles.primaryBtn, loading && styles.disabled]} onPress={handleSignUp} disabled={loading}>
-            {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryBtnText}>Create account</Text>}
+          <Pressable
+            style={({ pressed }) => [
+              styles.primaryBtn,
+              loading && styles.disabled,
+              pressed && !loading && styles.pressed,
+            ]}
+            onPress={handleSignUp}
+            disabled={loading}
+          >
+            {loading ? (
+              <ActivityIndicator color={colors.textInverse} />
+            ) : (
+              <Text style={styles.primaryBtnText}>Create account</Text>
+            )}
           </Pressable>
 
           <Link href="/(auth)/login" style={styles.link}>
@@ -145,49 +166,59 @@ export default function SignUpScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: COLORS.bg },
-  container: { flexGrow: 1, justifyContent: 'center', padding: 20 },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 22,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 10,
-  },
-  title: { fontSize: 24, fontWeight: '800', color: COLORS.text },
-  subtitle: { fontSize: 13, color: COLORS.textMuted, marginBottom: 4 },
-  label: { fontSize: 13, fontWeight: '600', color: COLORS.text, marginTop: 4 },
-  input: {
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    fontSize: 15,
-    color: COLORS.text,
-  },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surfaceMuted,
-  },
-  chipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  chipText: { fontSize: 13, color: COLORS.text, fontWeight: '500' },
-  chipTextActive: { color: '#FFFFFF', fontWeight: '700' },
-  primaryBtn: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 10,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  primaryBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-  disabled: { opacity: 0.6 },
-  link: { color: COLORS.primary, textAlign: 'center', fontSize: 14, fontWeight: '600', marginTop: 8 },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    flex: { flex: 1, backgroundColor: colors.bg },
+    container: { flexGrow: 1, justifyContent: 'center', padding: SPACING.xl + 2 },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: RADIUS.xl,
+      padding: 22,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 10,
+    },
+    title: { fontSize: 24, fontWeight: '800', color: colors.text },
+    subtitle: { fontSize: 13, color: colors.textMuted, marginBottom: 4 },
+    label: { fontSize: 13, fontWeight: '600', color: colors.text, marginTop: 4 },
+    input: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: RADIUS.md,
+      paddingHorizontal: 12,
+      paddingVertical: 11,
+      fontSize: 15,
+      color: colors.text,
+      backgroundColor: colors.surfaceMuted,
+    },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm, marginTop: 2 },
+    chip: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: RADIUS.pill,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceMuted,
+    },
+    chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+    chipText: { fontSize: 13, color: colors.text, fontWeight: '500' },
+    chipTextActive: { color: colors.textInverse, fontWeight: '700' },
+    primaryBtn: {
+      backgroundColor: colors.primary,
+      borderRadius: RADIUS.md,
+      paddingVertical: 14,
+      alignItems: 'center',
+      marginTop: 8,
+    },
+    primaryBtnText: { color: colors.textInverse, fontSize: 15, fontWeight: '700' },
+    pressed: { opacity: 0.85 },
+    disabled: { opacity: 0.6 },
+    link: {
+      color: colors.primaryText,
+      textAlign: 'center',
+      fontSize: 14,
+      fontWeight: '600',
+      marginTop: 8,
+    },
+  });
+}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import { ScreenshotSafeView } from '../../src/components/ScreenshotSafeView.tsx';
@@ -22,10 +23,12 @@ import {
 } from '../../src/errors/errorMap.ts';
 import type { ApprovalMode, CreatedToken, PersonalAccessToken, User } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
-import { COLORS } from '../../src/theme/colors.ts';
+import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
 
 export default function SettingsScreen() {
   const { client, user, mcpUrl, setUserState, signOut } = useApp();
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const [tokens, setTokens] = useState<PersonalAccessToken[]>([]);
   const [tokenName, setTokenName] = useState('');
@@ -132,17 +135,34 @@ export default function SettingsScreen() {
   };
 
   const isPreviewIdOnly = user?.approvalMode === 'PREVIEW_ID_ONLY';
+  const allergenSummary =
+    user?.allergenProfileCompleted === false
+      ? 'Not confirmed yet'
+      : user?.allergens.length
+        ? user.allergens.join(', ')
+        : 'No known allergies';
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
       {copiedNotice ? <Text style={styles.copiedToast}>{copiedNotice}</Text> : null}
 
-      <Pressable style={styles.card} onPress={() => router.push('/profile')}>
-        <Text style={styles.cardTitle}>Profile, Diet & Allergens</Text>
+      <Pressable
+        style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+        onPress={() => router.push('/profile')}
+      >
+        <View style={styles.cardHeaderRow}>
+          <Text style={styles.cardTitle}>Profile, Diet & Allergens</Text>
+          {user?.allergenProfileCompleted === false ? (
+            <View style={styles.pendingPill}>
+              <Text style={styles.pendingText}>Pending</Text>
+            </View>
+          ) : (
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          )}
+        </View>
         <Text style={styles.meta}>
-          {user?.name ?? 'User'}  |  Diet: {user?.diet ?? 'VEG'}  |  Allergens:{' '}
-          {user?.allergens.length ? user.allergens.join(', ') : 'None'}
+          {user?.name ?? 'User'}  •  Diet: {user?.diet ?? 'VEG'}  •  Allergens: {allergenSummary}
         </Text>
         <Text style={styles.linkText}>Edit preferences & addresses</Text>
       </Pressable>
@@ -162,6 +182,8 @@ export default function SettingsScreen() {
           </View>
           <Switch
             value={isPreviewIdOnly}
+            trackColor={{ false: colors.borderStrong, true: colors.primary }}
+            thumbColor={colors.surface}
             onValueChange={(nextValue) => {
               if (nextValue) {
                 setConfirmPreviewMode(true);
@@ -183,7 +205,11 @@ export default function SettingsScreen() {
             {mcpUrl || 'Not configured (set EXPO_PUBLIC_API_URL)'}
           </Text>
           <Pressable
-            style={[styles.smallBtn, !mcpUrl && styles.disabled]}
+            style={({ pressed }) => [
+              styles.smallBtn,
+              !mcpUrl && styles.disabled,
+              pressed && Boolean(mcpUrl) && styles.pressed,
+            ]}
             disabled={!mcpUrl}
             onPress={() => copyToClipboard(mcpUrl, 'MCP URL')}
           >
@@ -198,9 +224,12 @@ export default function SettingsScreen() {
             value={tokenName}
             onChangeText={setTokenName}
             placeholder="e.g. Claude Desktop"
-            placeholderTextColor={COLORS.textMuted}
+            placeholderTextColor={colors.textMuted}
           />
-          <Pressable style={styles.primaryBtn} onPress={handleCreateToken}>
+          <Pressable
+            style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+            onPress={handleCreateToken}
+          >
             <Text style={styles.primaryBtnText}>Create</Text>
           </Pressable>
         </View>
@@ -212,10 +241,16 @@ export default function SettingsScreen() {
               {revealedSecret}
             </Text>
             <View style={styles.secretActions}>
-              <Pressable style={styles.smallBtn} onPress={() => copyToClipboard(revealedSecret, 'PAT')}>
+              <Pressable
+                style={({ pressed }) => [styles.smallBtn, pressed && styles.pressed]}
+                onPress={() => copyToClipboard(revealedSecret, 'PAT')}
+              >
                 <Text style={styles.smallBtnText}>Copy token</Text>
               </Pressable>
-              <Pressable style={styles.dismissBtn} onPress={() => setRevealedSecret(null)}>
+              <Pressable
+                style={({ pressed }) => [styles.dismissBtn, pressed && styles.pressed]}
+                onPress={() => setRevealedSecret(null)}
+              >
                 <Text style={styles.dismissBtnText}>Done, hide token</Text>
               </Pressable>
             </View>
@@ -224,25 +259,38 @@ export default function SettingsScreen() {
 
         <View style={styles.divider} />
         <Text style={styles.label}>Active & Revoked Tokens</Text>
-        {tokens.map((tok) => (
-          <View key={tok.id} style={styles.tokenRow}>
-            <View style={styles.flex}>
-              <Text style={styles.tokenName}>{tok.name}</Text>
-              <Text style={styles.meta}>Scopes: {tok.scopes.join(', ')}</Text>
-              <Text style={styles.meta}>
-                {tok.revokedAt ? `Revoked` : `Active`}
-              </Text>
+        {tokens.length === 0 ? (
+          <Text style={styles.meta}>No personal access tokens created yet.</Text>
+        ) : (
+          tokens.map((tok, idx) => (
+            <View
+              key={tok.id}
+              style={[styles.tokenRow, idx === tokens.length - 1 && styles.tokenRowLast]}
+            >
+              <View style={styles.flex}>
+                <Text style={styles.tokenName}>{tok.name}</Text>
+                <Text style={styles.meta}>Scopes: {tok.scopes.join(', ')}</Text>
+                <Text style={tok.revokedAt ? styles.revokedMeta : styles.activeMeta}>
+                  {tok.revokedAt ? 'Revoked' : 'Active'}
+                </Text>
+              </View>
+              {!tok.revokedAt ? (
+                <Pressable
+                  style={({ pressed }) => [styles.revokeBtn, pressed && styles.pressed]}
+                  onPress={() => handleRevoke(tok.id)}
+                >
+                  <Text style={styles.revokeText}>Revoke</Text>
+                </Pressable>
+              ) : null}
             </View>
-            {!tok.revokedAt ? (
-              <Pressable style={styles.revokeBtn} onPress={() => handleRevoke(tok.id)}>
-                <Text style={styles.revokeText}>Revoke</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ))}
+          ))
+        )}
       </View>
 
-      <Pressable style={styles.signOutBtn} onPress={signOut}>
+      <Pressable
+        style={({ pressed }) => [styles.signOutBtn, pressed && styles.pressed]}
+        onPress={signOut}
+      >
         <Text style={styles.signOutText}>Sign out</Text>
       </Pressable>
 
@@ -254,10 +302,16 @@ export default function SettingsScreen() {
               With PREVIEW_ID_ONLY, an external AI client holding a valid confirmationId from preview_order can place orders without a second tap in the app. Diet, allergen, closed-restaurant, budget, and expiry checks are still enforced server-side.
             </Text>
             <View style={styles.modalActions}>
-              <Pressable style={styles.dismissBtn} onPress={() => setConfirmPreviewMode(false)}>
+              <Pressable
+                style={({ pressed }) => [styles.dismissBtn, pressed && styles.pressed]}
+                onPress={() => setConfirmPreviewMode(false)}
+              >
                 <Text style={styles.dismissBtnText}>Keep EXPLICIT_APP</Text>
               </Pressable>
-              <Pressable style={styles.dangerBtn} onPress={() => updateApprovalMode('PREVIEW_ID_ONLY')}>
+              <Pressable
+                style={({ pressed }) => [styles.dangerBtn, pressed && styles.pressed]}
+                onPress={() => updateApprovalMode('PREVIEW_ID_ONLY')}
+              >
                 <Text style={styles.dangerBtnText}>Enable anyway</Text>
               </Pressable>
             </View>
@@ -268,94 +322,135 @@ export default function SettingsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
-  content: { padding: 14, gap: 12 },
-  flex: { flex: 1 },
-  copiedToast: {
-    backgroundColor: COLORS.successSoft,
-    color: COLORS.success,
-    fontWeight: '700',
-    padding: 10,
-    borderRadius: 8,
-    textAlign: 'center',
-  },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 12,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 8,
-  },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: COLORS.text },
-  label: { fontSize: 13, fontWeight: '600', color: COLORS.text },
-  meta: { fontSize: 12, color: COLORS.textMuted, lineHeight: 17 },
-  linkText: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
-  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  copyBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    backgroundColor: COLORS.surfaceMuted,
-    padding: 10,
-    borderRadius: 8,
-  },
-  mono: { fontSize: 12, color: COLORS.text, flex: 1 },
-  createRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  input: {
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    fontSize: 14,
-    color: COLORS.text,
-  },
-  primaryBtn: { backgroundColor: COLORS.primary, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 8 },
-  primaryBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
-  smallBtn: { backgroundColor: COLORS.info, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 6 },
-  smallBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
-  secretActions: { flexDirection: 'row', gap: 8 },
-  dismissBtn: { backgroundColor: COLORS.surfaceMuted, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6 },
-  dismissBtnText: { color: COLORS.text, fontWeight: '600', fontSize: 12 },
-  warningTitle: { fontSize: 14, fontWeight: '700', color: COLORS.warning },
-  divider: { height: 1, backgroundColor: COLORS.border, marginVertical: 4 },
-  tokenRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  tokenName: { fontSize: 14, fontWeight: '600', color: COLORS.text },
-  revokeBtn: { backgroundColor: COLORS.dangerSoft, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 },
-  revokeText: { color: COLORS.danger, fontWeight: '700', fontSize: 12 },
-  signOutBtn: {
-    backgroundColor: COLORS.dangerSoft,
-    borderColor: COLORS.danger,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 13,
-    alignItems: 'center',
-  },
-  signOutText: { color: COLORS.danger, fontWeight: '700', fontSize: 14 },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(28, 25, 23, 0.55)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    padding: 18,
-    gap: 12,
-  },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
-  dangerBtn: { backgroundColor: COLORS.danger, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6 },
-  dangerBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
-  disabled: { opacity: 0.45 },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.bg },
+    content: { padding: SPACING.lg, gap: SPACING.md, paddingBottom: SPACING.xxl },
+    flex: { flex: 1 },
+    copiedToast: {
+      backgroundColor: colors.successSoft,
+      borderColor: colors.successBorder,
+      borderWidth: 1,
+      color: colors.successText,
+      fontWeight: '700',
+      padding: 10,
+      borderRadius: RADIUS.sm,
+      textAlign: 'center',
+      overflow: 'hidden',
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: RADIUS.lg,
+      padding: SPACING.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: SPACING.sm,
+    },
+    cardHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    cardTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
+    pendingPill: {
+      backgroundColor: colors.warningSoft,
+      borderWidth: 1,
+      borderColor: colors.warningBorder,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: RADIUS.pill,
+    },
+    pendingText: { fontSize: 11, fontWeight: '700', color: colors.warningText },
+    label: { fontSize: 13, fontWeight: '600', color: colors.text },
+    meta: { fontSize: 12, color: colors.textMuted, lineHeight: 17 },
+    activeMeta: { fontSize: 12, color: colors.successText, fontWeight: '600' },
+    revokedMeta: { fontSize: 12, color: colors.dangerText, fontWeight: '600' },
+    linkText: { fontSize: 13, fontWeight: '700', color: colors.primaryText },
+    switchRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md },
+    copyBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      backgroundColor: colors.surfaceMuted,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 10,
+      borderRadius: RADIUS.sm,
+    },
+    mono: { fontSize: 12, color: colors.text, flex: 1 },
+    createRow: { flexDirection: 'row', gap: SPACING.sm, alignItems: 'center' },
+    input: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: RADIUS.sm,
+      paddingHorizontal: 10,
+      paddingVertical: 9,
+      fontSize: 14,
+      color: colors.text,
+    },
+    primaryBtn: { backgroundColor: colors.primary, paddingHorizontal: 14, paddingVertical: 10, borderRadius: RADIUS.sm },
+    primaryBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 13 },
+    smallBtn: { backgroundColor: colors.info, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 6 },
+    smallBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 12 },
+    secretActions: { flexDirection: 'row', gap: SPACING.sm },
+    dismissBtn: {
+      backgroundColor: colors.surfaceMuted,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 6,
+    },
+    dismissBtnText: { color: colors.text, fontWeight: '600', fontSize: 12 },
+    warningTitle: { fontSize: 14, fontWeight: '700', color: colors.warningText },
+    divider: { height: 1, backgroundColor: colors.border, marginVertical: 4 },
+    tokenRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingVertical: 7,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    tokenRowLast: {
+      borderBottomWidth: 0,
+      paddingBottom: 2,
+    },
+    tokenName: { fontSize: 14, fontWeight: '600', color: colors.text },
+    revokeBtn: {
+      backgroundColor: colors.dangerSoft,
+      borderWidth: 1,
+      borderColor: colors.dangerBorder,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 6,
+    },
+    revokeText: { color: colors.dangerText, fontWeight: '700', fontSize: 12 },
+    signOutBtn: {
+      backgroundColor: colors.dangerSoft,
+      borderColor: colors.dangerBorder,
+      borderWidth: 1,
+      borderRadius: RADIUS.md,
+      paddingVertical: 13,
+      alignItems: 'center',
+    },
+    signOutText: { color: colors.dangerText, fontWeight: '700', fontSize: 14 },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: colors.backdrop,
+      justifyContent: 'center',
+      padding: SPACING.xl + 2,
+    },
+    modalCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: RADIUS.xl - 2,
+      padding: SPACING.xl,
+      gap: SPACING.md,
+    },
+    modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: SPACING.sm },
+    dangerBtn: { backgroundColor: colors.danger, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6 },
+    dangerBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 12 },
+    pressed: { opacity: 0.85 },
+    disabled: { opacity: 0.45 },
+  });
+}

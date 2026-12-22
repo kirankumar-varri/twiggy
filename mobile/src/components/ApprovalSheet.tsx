@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -17,7 +17,7 @@ import {
 } from '../domain/approvalLogic.ts';
 import { formatCountdown, formatEtaBasis, formatPaise } from '../domain/format.ts';
 import { getErrorPresentation } from '../errors/errorMap.ts';
-import { COLORS } from '../theme/colors.ts';
+import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../theme/colors.ts';
 
 export function ApprovalSheet({
   visible,
@@ -34,6 +34,8 @@ export function ApprovalSheet({
   onRefreshPreview: () => Promise<void>;
   onClose: () => void;
 }) {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -122,10 +124,11 @@ export function ApprovalSheet({
                 <Pressable
                   disabled={expired || cartChanged || state.inFlight}
                   onPress={() => onStateChange(acknowledgeHighValue(state, Date.now()))}
-                  style={[
+                  style={({ pressed }) => [
                     styles.ackBtn,
                     state.highValueAcknowledged && styles.ackBtnDone,
                     (expired || cartChanged) && styles.disabled,
+                    pressed && styles.pressed,
                   ]}
                 >
                   <Text style={styles.ackBtnText}>
@@ -147,17 +150,24 @@ export function ApprovalSheet({
 
           <View style={styles.footer}>
             {expired || cartChanged ? (
-              <Pressable style={styles.primaryBtn} onPress={onRefreshPreview}>
+              <Pressable
+                style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+                onPress={onRefreshPreview}
+              >
                 <Text style={styles.primaryBtnText}>Refresh Preview</Text>
               </Pressable>
             ) : (
               <Pressable
-                style={[styles.primaryBtn, (!submittable || state.inFlight) && styles.disabled]}
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  (!submittable || state.inFlight) && styles.disabled,
+                  pressed && submittable && !state.inFlight && styles.pressed,
+                ]}
                 disabled={!submittable || state.inFlight}
                 onPress={onApproveAndPlace}
               >
                 {state.inFlight ? (
-                  <ActivityIndicator color="#FFFFFF" />
+                  <ActivityIndicator color={colors.textInverse} />
                 ) : (
                   <Text style={styles.primaryBtnText}>
                     {needsHighValueStep
@@ -168,7 +178,11 @@ export function ApprovalSheet({
               </Pressable>
             )}
 
-            <Pressable style={styles.secondaryBtn} onPress={onClose} disabled={state.inFlight}>
+            <Pressable
+              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
+              onPress={onClose}
+              disabled={state.inFlight}
+            >
               <Text style={styles.secondaryBtnText}>Cancel</Text>
             </Pressable>
           </View>
@@ -178,180 +192,192 @@ export function ApprovalSheet({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(28, 25, 23, 0.5)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: COLORS.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '88%',
-    paddingBottom: 20,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  timerPill: {
-    backgroundColor: COLORS.infoSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  timerExpired: {
-    backgroundColor: COLORS.dangerSoft,
-  },
-  timerText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.info,
-  },
-  timerExpiredText: {
-    color: COLORS.danger,
-  },
-  body: {
-    maxHeight: 420,
-  },
-  bodyContent: {
-    padding: 16,
-    gap: 8,
-  },
-  restaurant: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  meta: {
-    fontSize: 13,
-    color: COLORS.textMuted,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: COLORS.border,
-    marginVertical: 6,
-  },
-  row: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  itemName: {
-    fontSize: 14,
-    color: COLORS.text,
-    flex: 1,
-    paddingRight: 12,
-  },
-  muted: {
-    fontSize: 13,
-    color: COLORS.textMuted,
-  },
-  amount: {
-    fontSize: 14,
-    color: COLORS.text,
-    fontVariant: ['tabular-nums'],
-  },
-  totalLabel: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  totalValue: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.primary,
-    fontVariant: ['tabular-nums'],
-  },
-  highValueBox: {
-    marginTop: 10,
-    backgroundColor: COLORS.warningSoft,
-    borderColor: COLORS.warning,
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-    gap: 8,
-  },
-  highValueTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.warning,
-  },
-  highValueBody: {
-    fontSize: 13,
-    color: COLORS.text,
-    lineHeight: 18,
-  },
-  ackBtn: {
-    backgroundColor: COLORS.warning,
-    borderRadius: 8,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  ackBtnDone: {
-    backgroundColor: COLORS.success,
-  },
-  ackBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  errorBox: {
-    marginTop: 8,
-    backgroundColor: COLORS.dangerSoft,
-    borderColor: COLORS.danger,
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 10,
-    gap: 4,
-  },
-  errorTitle: {
-    color: COLORS.danger,
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  errorText: {
-    color: COLORS.text,
-    fontSize: 13,
-  },
-  footer: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    gap: 8,
-  },
-  primaryBtn: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 10,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  primaryBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 15,
-  },
-  secondaryBtn: {
-    borderRadius: 10,
-    paddingVertical: 11,
-    alignItems: 'center',
-    backgroundColor: COLORS.surfaceMuted,
-  },
-  secondaryBtnText: {
-    color: COLORS.text,
-    fontWeight: '600',
-    fontSize: 14,
-  },
-  disabled: {
-    opacity: 0.45,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.backdrop,
+      justifyContent: 'flex-end',
+    },
+    sheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+      borderTopWidth: 1,
+      borderColor: colors.border,
+      maxHeight: '88%',
+      paddingBottom: SPACING.xl + 2,
+    },
+    header: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      padding: SPACING.xl - 2,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    title: {
+      fontSize: 18,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    timerPill: {
+      backgroundColor: colors.infoSoft,
+      borderWidth: 1,
+      borderColor: colors.infoBorder,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: RADIUS.pill,
+    },
+    timerExpired: {
+      backgroundColor: colors.dangerSoft,
+      borderColor: colors.dangerBorder,
+    },
+    timerText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.infoText,
+    },
+    timerExpiredText: {
+      color: colors.dangerText,
+    },
+    body: {
+      maxHeight: 420,
+    },
+    bodyContent: {
+      padding: SPACING.xl - 2,
+      gap: SPACING.sm,
+    },
+    restaurant: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    meta: {
+      fontSize: 13,
+      color: colors.textMuted,
+    },
+    divider: {
+      height: 1,
+      backgroundColor: colors.border,
+      marginVertical: 6,
+    },
+    row: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    itemName: {
+      fontSize: 14,
+      color: colors.text,
+      flex: 1,
+      paddingRight: 12,
+    },
+    muted: {
+      fontSize: 13,
+      color: colors.textMuted,
+    },
+    amount: {
+      fontSize: 14,
+      color: colors.text,
+      fontVariant: ['tabular-nums'],
+    },
+    totalLabel: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    totalValue: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.primaryText,
+      fontVariant: ['tabular-nums'],
+    },
+    highValueBox: {
+      marginTop: 10,
+      backgroundColor: colors.warningSoft,
+      borderColor: colors.warningBorder,
+      borderWidth: 1,
+      borderRadius: RADIUS.md,
+      padding: SPACING.md,
+      gap: SPACING.sm,
+    },
+    highValueTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.warningText,
+    },
+    highValueBody: {
+      fontSize: 13,
+      color: colors.text,
+      lineHeight: 18,
+    },
+    ackBtn: {
+      backgroundColor: colors.warning,
+      borderRadius: RADIUS.sm,
+      paddingVertical: 10,
+      alignItems: 'center',
+    },
+    ackBtnDone: {
+      backgroundColor: colors.success,
+    },
+    ackBtnText: {
+      color: colors.textInverse,
+      fontWeight: '700',
+      fontSize: 13,
+    },
+    errorBox: {
+      marginTop: 8,
+      backgroundColor: colors.dangerSoft,
+      borderColor: colors.dangerBorder,
+      borderWidth: 1,
+      borderRadius: RADIUS.sm,
+      padding: 10,
+      gap: 4,
+    },
+    errorTitle: {
+      color: colors.dangerText,
+      fontWeight: '700',
+      fontSize: 13,
+    },
+    errorText: {
+      color: colors.text,
+      fontSize: 13,
+    },
+    footer: {
+      paddingHorizontal: SPACING.xl - 2,
+      paddingTop: SPACING.md,
+      gap: SPACING.sm,
+    },
+    primaryBtn: {
+      backgroundColor: colors.primary,
+      borderRadius: RADIUS.md,
+      paddingVertical: 14,
+      alignItems: 'center',
+    },
+    primaryBtnText: {
+      color: colors.textInverse,
+      fontWeight: '700',
+      fontSize: 15,
+    },
+    secondaryBtn: {
+      borderRadius: RADIUS.md,
+      paddingVertical: 11,
+      alignItems: 'center',
+      backgroundColor: colors.surfaceMuted,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    secondaryBtnText: {
+      color: colors.text,
+      fontWeight: '600',
+      fontSize: 14,
+    },
+    pressed: {
+      opacity: 0.85,
+    },
+    disabled: {
+      opacity: 0.45,
+    },
+  });
+}

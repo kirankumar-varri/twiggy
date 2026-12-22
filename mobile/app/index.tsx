@@ -1,16 +1,18 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Redirect } from 'expo-router';
 import { useApp } from '../src/context/AppContext.tsx';
-import { COLORS } from '../src/theme/colors.ts';
+import { useThemeColors, type ThemeColors } from '../src/theme/colors.ts';
 
 export default function IndexRoute() {
   const { isAuthenticated, isBootstrapping, bootstrapError } = useApp();
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   if (isBootstrapping || bootstrapError) {
     return (
       <View style={styles.container}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+        <ActivityIndicator size="large" color={colors.primaryText} />
       </View>
     );
   }
@@ -18,11 +20,13 @@ export default function IndexRoute() {
   return <Redirect href={isAuthenticated ? '/(tabs)' : '/(auth)/login'} />;
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.bg,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: colors.bg,
+    },
+  });
+}

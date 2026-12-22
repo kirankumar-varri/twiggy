@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -20,10 +20,12 @@ import {
 } from '../../src/errors/errorMap.ts';
 import type { AuthPayload } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
-import { COLORS } from '../../src/theme/colors.ts';
+import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
 
 export default function LoginScreen() {
   const { client, setSession, isMockMode, isApiConfigured } = useApp();
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const [email, setEmail] = useState('demo@twiggy.local');
   const [password, setPassword] = useState('');
@@ -92,7 +94,7 @@ export default function LoginScreen() {
           autoCapitalize="none"
           keyboardType="email-address"
           placeholder="you@example.com"
-          placeholderTextColor={COLORS.textMuted}
+          placeholderTextColor={colors.textMuted}
         />
 
         <Text style={styles.label}>Password</Text>
@@ -102,11 +104,23 @@ export default function LoginScreen() {
           onChangeText={setPassword}
           secureTextEntry
           placeholder="Enter password"
-          placeholderTextColor={COLORS.textMuted}
+          placeholderTextColor={colors.textMuted}
         />
 
-        <Pressable style={[styles.primaryBtn, loading && styles.disabled]} onPress={handleSignIn} disabled={loading}>
-          {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryBtnText}>Sign in</Text>}
+        <Pressable
+          style={({ pressed }) => [
+            styles.primaryBtn,
+            loading && styles.disabled,
+            pressed && !loading && styles.pressed,
+          ]}
+          onPress={handleSignIn}
+          disabled={loading}
+        >
+          {loading ? (
+            <ActivityIndicator color={colors.textInverse} />
+          ) : (
+            <Text style={styles.primaryBtnText}>Sign in</Text>
+          )}
         </Pressable>
 
         <Link href="/(auth)/signup" style={styles.link}>
@@ -117,78 +131,85 @@ export default function LoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 20,
-    backgroundColor: COLORS.bg,
-  },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 22,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 10,
-  },
-  brand: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: COLORS.primary,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: COLORS.textMuted,
-    marginBottom: 4,
-  },
-  mockPill: {
-    backgroundColor: COLORS.infoSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  mockText: {
-    fontSize: 12,
-    color: COLORS.info,
-    fontWeight: '600',
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.text,
-    marginTop: 4,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    fontSize: 15,
-    color: COLORS.text,
-    backgroundColor: COLORS.surface,
-  },
-  primaryBtn: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 10,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  primaryBtnText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  disabled: {
-    opacity: 0.6,
-  },
-  link: {
-    color: COLORS.primary,
-    textAlign: 'center',
-    fontSize: 14,
-    fontWeight: '600',
-    marginTop: 8,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      justifyContent: 'center',
+      padding: SPACING.xl + 2,
+      backgroundColor: colors.bg,
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: RADIUS.xl,
+      padding: 22,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 10,
+    },
+    brand: {
+      fontSize: 28,
+      fontWeight: '800',
+      color: colors.primaryText,
+    },
+    subtitle: {
+      fontSize: 14,
+      color: colors.textMuted,
+      marginBottom: 4,
+    },
+    mockPill: {
+      backgroundColor: colors.infoSoft,
+      borderWidth: 1,
+      borderColor: colors.infoBorder,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: RADIUS.sm,
+    },
+    mockText: {
+      fontSize: 12,
+      color: colors.infoText,
+      fontWeight: '600',
+    },
+    label: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.text,
+      marginTop: 4,
+    },
+    input: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: RADIUS.md,
+      paddingHorizontal: 12,
+      paddingVertical: 11,
+      fontSize: 15,
+      color: colors.text,
+      backgroundColor: colors.surfaceMuted,
+    },
+    primaryBtn: {
+      backgroundColor: colors.primary,
+      borderRadius: RADIUS.md,
+      paddingVertical: 14,
+      alignItems: 'center',
+      marginTop: 8,
+    },
+    primaryBtnText: {
+      color: colors.textInverse,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    pressed: {
+      opacity: 0.85,
+    },
+    disabled: {
+      opacity: 0.6,
+    },
+    link: {
+      color: colors.primaryText,
+      textAlign: 'center',
+      fontSize: 14,
+      fontWeight: '600',
+      marginTop: 8,
+    },
+  });
+}

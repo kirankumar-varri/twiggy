@@ -87,6 +87,7 @@ export interface User {
   name: string;
   diet: Diet;
   allergens: string[];
+  allergenProfileCompleted?: boolean;
   city: string;
   budgetPaise: number | null;
   approvalMode: ApprovalMode;

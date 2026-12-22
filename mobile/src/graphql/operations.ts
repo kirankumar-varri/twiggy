@@ -10,6 +10,7 @@ const USER_FIELDS = `
   name
   diet
   allergens
+  allergenProfileCompleted
   city
   budgetPaise
   approvalMode

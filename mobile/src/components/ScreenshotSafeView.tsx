@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { COLORS } from '../theme/colors.ts';
+import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../theme/colors.ts';
 
 /**
  * Wraps sensitive one-time secret displays (e.g., PAT reveal) with screenshot prevention
@@ -13,6 +13,8 @@ export function ScreenshotSafeView({
   active: boolean;
   children: React.ReactNode;
 }) {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [protectedActive, setProtectedActive] = useState(false);
 
   useEffect(() => {
@@ -62,18 +64,20 @@ export function ScreenshotSafeView({
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    borderWidth: 1,
-    borderColor: COLORS.warning,
-    backgroundColor: COLORS.warningSoft,
-    borderRadius: 10,
-    padding: 12,
-    gap: 8,
-  },
-  badge: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.warning,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: {
+      borderWidth: 1,
+      borderColor: colors.warningBorder,
+      backgroundColor: colors.warningSoft,
+      borderRadius: RADIUS.md,
+      padding: SPACING.md,
+      gap: SPACING.sm,
+    },
+    badge: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.warningText,
+    },
+  });
+}

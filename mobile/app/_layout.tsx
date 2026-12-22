@@ -1,10 +1,10 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { Stack, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { StartupErrorBoundary, StartupErrorView } from '../src/components/StartupErrorBoundary.tsx';
 import { AppProvider, useApp } from '../src/context/AppContext.tsx';
-import { COLORS } from '../src/theme/colors.ts';
+import { getThemeColors, useThemeScheme, type ThemeColors } from '../src/theme/colors.ts';
 
 export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
   return (
@@ -25,6 +25,9 @@ function RootNavigator() {
     retryBootstrap,
     continueToSignIn,
   } = useApp();
+  const scheme = useThemeScheme();
+  const colors = getThemeColors(scheme);
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const segments = useSegments();
   const router = useRouter();
   const rootNavState = useRootNavigationState();
@@ -43,12 +46,13 @@ function RootNavigator() {
   // Always keep <Stack /> mounted so expo-router never throws on early navigation or stalls on a blank screen.
   return (
     <View style={styles.root}>
-      <StatusBar style="dark" />
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
-          headerStyle: { backgroundColor: COLORS.surface },
-          headerTintColor: COLORS.text,
-          contentStyle: { backgroundColor: COLORS.bg },
+          headerStyle: { backgroundColor: colors.surface },
+          headerTintColor: colors.text,
+          headerShadowVisible: false,
+          contentStyle: { backgroundColor: colors.bg },
         }}
       >
         <Stack.Screen name="index" options={{ headerShown: false }} />
@@ -63,7 +67,7 @@ function RootNavigator() {
       {isBootstrapping ? (
         <View style={styles.overlay} accessibilityLabel="Loading Twiggy Genie">
           <Text style={styles.brand}>Twiggy Genie</Text>
-          <ActivityIndicator size="large" color={COLORS.primary} />
+          <ActivityIndicator size="large" color={colors.primaryText} />
           <Text style={styles.statusText}>
             {bootstrapSlow
               ? 'Waking up the server… This can take a moment after idling.'
@@ -95,28 +99,30 @@ export default function RootLayout() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
-  },
-  overlay: {
-    ...StyleSheet.absoluteFillObject,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.bg,
-    gap: 14,
-    padding: 24,
-  },
-  brand: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: COLORS.primary,
-  },
-  statusText: {
-    fontSize: 14,
-    color: COLORS.textMuted,
-    textAlign: 'center',
-    maxWidth: 280,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: colors.bg,
+    },
+    overlay: {
+      ...StyleSheet.absoluteFillObject,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: colors.bg,
+      gap: 14,
+      padding: 24,
+    },
+    brand: {
+      fontSize: 26,
+      fontWeight: '800',
+      color: colors.primaryText,
+    },
+    statusText: {
+      fontSize: 14,
+      color: colors.textMuted,
+      textAlign: 'center',
+      maxWidth: 280,
+    },
+  });
+}
