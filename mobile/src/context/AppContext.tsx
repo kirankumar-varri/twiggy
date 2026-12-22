@@ -1,9 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { GraphQLClient, GraphQLClientError, getApiBaseUrl, getMcpUrl } from '../api/graphqlClient.ts';
+import { redactErrorText, withTimeout } from '../security/startupSafety.ts';
 import type { Cart, User } from '../graphql/types.ts';
-import { LocalCatalogCache } from '../storage/cache.ts';
+import { LocalCatalogCache, createInMemorySqliteDriver } from '../storage/cache.ts';
 import { SecureTokenStore, type SessionTokens } from '../storage/secureTokens.ts';
+
+export const STARTUP_STORAGE_TIMEOUT_MS = 5_000;
+export const STARTUP_SLOW_HINT_MS = 3_000;
 
 interface AppContextValue {
   client: GraphQLClient;
@@ -15,9 +19,13 @@ interface AppContextValue {
   cart: Cart | null;
   isAuthenticated: boolean;
   isBootstrapping: boolean;
+  bootstrapSlow: boolean;
+  bootstrapError: string | null;
   isMockMode: boolean;
   isApiConfigured: boolean;
   isOffline: boolean;
+  retryBootstrap: () => void;
+  continueToSignIn: () => void;
   setSession: (session: SessionTokens, user: User) => Promise<void>;
   signOut: () => Promise<void>;
   refreshMe: () => Promise<void>;
@@ -31,17 +39,35 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const tokenStoreRef = useRef<SecureTokenStore | null>(null);
   const cacheRef = useRef<LocalCatalogCache | null>(null);
+  const initErrorRef = useRef<string | null>(null);
+
   const [user, setUser] = useState<User | null>(null);
   const [cart, setCart] = useState<Cart | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
+  const [bootstrapSlow, setBootstrapSlow] = useState(false);
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
+  const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
   const [isOffline, setIsOffline] = useState(false);
   const appStateRef = useRef<string>(AppState.currentState ?? 'active');
 
   if (!tokenStoreRef.current) {
-    tokenStoreRef.current = new SecureTokenStore();
+    try {
+      tokenStoreRef.current = new SecureTokenStore();
+    } catch (err) {
+      initErrorRef.current = redactErrorText(
+        `Secure storage failed to initialize: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      // Do NOT downgrade tokens to SQLite or insecure storage (SEC-18); fail visibly via bootstrapError.
+      tokenStoreRef.current = null;
+    }
   }
   if (!cacheRef.current) {
-    cacheRef.current = new LocalCatalogCache();
+    try {
+      cacheRef.current = new LocalCatalogCache();
+    } catch {
+      // Public catalog cache is non-sensitive; fall back to in-memory cache if SQLite fails.
+      cacheRef.current = new LocalCatalogCache(createInMemorySqliteDriver());
+    }
   }
 
   const handleUnauthorized = useCallback(() => {
@@ -52,7 +78,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const client = useMemo(
     () =>
       new GraphQLClient({
-        tokenStore: tokenStoreRef.current!,
+        tokenStore: tokenStoreRef.current ?? ({
+          getBackend: () => 'unavailable',
+          saveSession: async () => {
+            throw new Error(initErrorRef.current ?? 'Secure storage is unavailable.');
+          },
+          loadSession: async () => null,
+          getAccessToken: async () => null,
+          getRefreshToken: async () => null,
+          clearSession: async () => undefined,
+        } as unknown as SecureTokenStore),
         onUnauthorized: handleUnauthorized,
       }),
     [handleUnauthorized],
@@ -87,7 +122,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const setSession = useCallback(
     async (session: SessionTokens, nextUser: User) => {
-      await tokenStoreRef.current!.saveSession(session);
+      if (!tokenStoreRef.current) {
+        throw new Error(initErrorRef.current ?? 'Secure storage is unavailable.');
+      }
+      await withTimeout(tokenStoreRef.current.saveSession(session), STARTUP_STORAGE_TIMEOUT_MS, 'Saving session');
       setUser(nextUser);
       setIsOffline(false);
       await refreshCart();
@@ -103,19 +141,49 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore network errors while clearing local session.
     }
-    await tokenStoreRef.current!.clearSession();
+    if (tokenStoreRef.current) {
+      await withTimeout(tokenStoreRef.current.clearSession(), STARTUP_STORAGE_TIMEOUT_MS, 'Clearing session').catch(
+        () => undefined,
+      );
+    }
     setUser(null);
     setCart(null);
     setIsOffline(false);
   }, [client]);
 
+  const retryBootstrap = useCallback(() => {
+    setBootstrapError(null);
+    setBootstrapSlow(false);
+    setIsBootstrapping(true);
+    setBootstrapAttempt((n) => n + 1);
+  }, []);
+
+  const continueToSignIn = useCallback(() => {
+    setBootstrapError(null);
+    setBootstrapSlow(false);
+    setUser(null);
+    setCart(null);
+    setIsBootstrapping(false);
+  }, []);
+
   useEffect(() => {
     let active = true;
+    const slowTimer = setTimeout(() => {
+      if (active) setBootstrapSlow(true);
+    }, STARTUP_SLOW_HINT_MS);
+
     (async () => {
       try {
-        const stored = await tokenStoreRef.current!.loadSession();
+        if (initErrorRef.current || !tokenStoreRef.current) {
+          if (active) setBootstrapError(initErrorRef.current ?? 'Secure storage failed to initialize.');
+          return;
+        }
+        const stored = await withTimeout(
+          tokenStoreRef.current.loadSession(),
+          STARTUP_STORAGE_TIMEOUT_MS,
+          'Reading saved session',
+        );
         if (!stored) {
-          if (active) setIsBootstrapping(false);
           return;
         }
         const data = await client.request<{ me: User }>('Me');
@@ -128,22 +196,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const isAuthFailure =
           err instanceof GraphQLClientError && (err.code === 'UNAUTHENTICATED' || err.status === 401);
         if (isAuthFailure) {
-          await tokenStoreRef.current!.clearSession();
+          await tokenStoreRef.current?.clearSession().catch(() => undefined);
           if (active) {
             setUser(null);
             setCart(null);
           }
-        } else if (err instanceof GraphQLClientError && err.kind === 'offline' && active) {
-          setIsOffline(true);
+        } else if (err instanceof GraphQLClientError && err.kind === 'offline') {
+          if (active) {
+            setIsOffline(true);
+            setBootstrapError(
+              redactErrorText(
+                err.message || 'Server did not respond in time. If Render was sleeping, tap Retry in a few seconds.',
+              ),
+            );
+          }
+        } else if (active) {
+          setBootstrapError(
+            redactErrorText(err instanceof Error ? err.message : 'Unexpected error during startup.'),
+          );
         }
       } finally {
-        if (active) setIsBootstrapping(false);
+        clearTimeout(slowTimer);
+        if (active) {
+          setBootstrapSlow(false);
+          setIsBootstrapping(false);
+        }
       }
     })();
+
     return () => {
       active = false;
+      clearTimeout(slowTimer);
     };
-  }, [client]);
+  }, [client, bootstrapAttempt]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
@@ -153,7 +238,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         (prevState === 'background' || prevState === 'inactive') && nextState === 'active';
       if (!resumedFromBackground || !user || !client.isConfigured()) return;
 
-      // Revalidate session (triggers proactive token refresh or 401 sign-out) and cart state.
       refreshMe()
         .then(() => refreshCart())
         .catch(() => {
@@ -176,9 +260,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       cart,
       isAuthenticated: Boolean(user),
       isBootstrapping,
+      bootstrapSlow,
+      bootstrapError,
       isMockMode: client.isMock(),
       isApiConfigured: client.isConfigured(),
       isOffline,
+      retryBootstrap,
+      continueToSignIn,
       setSession,
       signOut,
       refreshMe,
@@ -186,7 +274,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setCartState: setCart,
       setUserState: setUser,
     }),
-    [client, user, cart, isBootstrapping, isOffline, setSession, signOut, refreshMe, refreshCart],
+    [
+      client,
+      user,
+      cart,
+      isBootstrapping,
+      bootstrapSlow,
+      bootstrapError,
+      isOffline,
+      retryBootstrap,
+      continueToSignIn,
+      setSession,
+      signOut,
+      refreshMe,
+      refreshCart,
+    ],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -39,6 +39,7 @@ export type FetchLike = (
     method: string;
     headers: Record<string, string>;
     body: string;
+    signal?: AbortSignal;
   },
 ) => Promise<GraphQLFetchResponse>;
 
@@ -50,6 +51,7 @@ export interface GraphQLClientOptions {
   mockServer?: MockGraphQLServer;
   onUnauthorized?: () => void;
   refreshWindowMs?: number;
+  timeoutMs?: number;
 }
 
 function readStaticEnv(name: 'EXPO_PUBLIC_API_URL' | 'EXPO_PUBLIC_MCP_URL' | 'EXPO_PUBLIC_USE_MOCK'): string {
@@ -101,6 +103,7 @@ export class GraphQLClient {
   private mockServer: MockGraphQLServer | null;
   private readonly onUnauthorized?: () => void;
   private readonly refreshWindowMs: number;
+  private readonly timeoutMs: number;
   private refreshInFlight: Promise<boolean> | null = null;
 
   constructor(options: GraphQLClientOptions) {
@@ -112,6 +115,24 @@ export class GraphQLClient {
     this.mockServer = this.useMock ? (options.mockServer ?? new MockGraphQLServer()) : (options.mockServer ?? null);
     this.onUnauthorized = options.onUnauthorized;
     this.refreshWindowMs = options.refreshWindowMs ?? 60_000;
+    this.timeoutMs = options.timeoutMs ?? 25_000;
+  }
+
+  private async fetchWithTimeout(
+    url: string,
+    init: { method: string; headers: Record<string, string>; body: string },
+    timeoutMs = this.timeoutMs,
+  ): Promise<GraphQLFetchResponse> {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer =
+      controller && timeoutMs > 0
+        ? setTimeout(() => controller.abort(), timeoutMs)
+        : null;
+    try {
+      return await this.fetchImpl(url, controller ? { ...init, signal: controller.signal } : init);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private getMockServer(): MockGraphQLServer {
@@ -160,7 +181,7 @@ export class GraphQLClient {
 
         if (!this.endpoint) return false;
 
-        const res = await this.fetchImpl(this.endpoint, {
+        const res = await this.fetchWithTimeout(this.endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -233,7 +254,7 @@ export class GraphQLClient {
 
       let res: GraphQLFetchResponse;
       try {
-        res = await this.fetchImpl(this.endpoint, {
+        res = await this.fetchWithTimeout(this.endpoint, {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -242,12 +263,15 @@ export class GraphQLClient {
             variables,
           }),
         });
-      } catch {
+      } catch (err) {
+        const timedOut = err instanceof Error && err.name === 'AbortError';
         return {
           unauthorized: false,
           error: new GraphQLClientError(
             'INTERNAL',
-            'Unable to reach the server. Check your internet connection and try again.',
+            timedOut
+              ? 'Request timed out. If the server was sleeping, please retry in a moment.'
+              : 'Unable to reach the server. Check your internet connection and try again.',
             0,
             'offline',
           ),
