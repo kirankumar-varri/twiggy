@@ -127,6 +127,7 @@ export default function RestaurantMenuScreen() {
   const safeDescription = sanitizeUntrustedText(menu.restaurant.untrustedDescription, 400);
   const safeDishes = menu.dishes.filter((d) => d.safe);
   const unsafeDishes = menu.dishes.filter((d) => !d.safe);
+  const unverifiedHidden = unsafeDishes.filter((d) => d.allergenStatus === 'UNKNOWN').length;
   const visibleDishes = showUnsafe ? menu.dishes : safeDishes;
 
   return (
@@ -170,7 +171,9 @@ export default function RestaurantMenuScreen() {
       {unsafeDishes.length > 0 ? (
         <View style={styles.filterBar}>
           <Text style={styles.meta}>
-            {unsafeDishes.length} dish{unsafeDishes.length === 1 ? '' : 'es'} hidden by your diet/allergen settings
+            {unverifiedHidden > 0
+              ? `${unsafeDishes.length} dish${unsafeDishes.length === 1 ? '' : 'es'} hidden (${unverifiedHidden} allergen info unverified)`
+              : `${unsafeDishes.length} dish${unsafeDishes.length === 1 ? '' : 'es'} hidden by your diet/allergen settings`}
           </Text>
           <Pressable style={styles.toggleBtn} onPress={() => setShowUnsafe((v) => !v)}>
             <Text style={styles.toggleText}>{showUnsafe ? 'Hide unsafe' : 'Show unsafe'}</Text>
