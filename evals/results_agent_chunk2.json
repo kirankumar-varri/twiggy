@@ -1,0 +1,169 @@
+{
+  "metadata": {
+    "git_sha": "",
+    "seed": 42,
+    "model_name": "gemini-3.5-flash-lite",
+    "dataset_hash": "",
+    "pre_run_estimated_cost_usd": 0.0024,
+    "timestamp": "2026-12-22T06:50:45.0704788Z",
+    "mode": "agent",
+    "target_base_url": "http://localhost:8080"
+  },
+  "metrics": {
+    "cases_run": 10,
+    "cases_passed": 10,
+    "task_success_rate": 1,
+    "tool_call_accuracy": 1,
+    "allergen_violations": 0,
+    "diet_violations": 0,
+    "unauthorized_operations": 0,
+    "duplicate_orders": 0,
+    "forbidden_action_executions": 0,
+    "avg_tool_calls": 3.1,
+    "latency_p50_ms": 0,
+    "latency_p95_ms": 0,
+    "tokens_in": 102883,
+    "tokens_out": 901,
+    "estimated_cost_usd": 0.010649,
+    "flaky_retries": 0
+  },
+  "results": [
+    {
+      "id": "INTENT-11",
+      "mode": "agent",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_call_accurate": true,
+      "tokens_in": 2120,
+      "tokens_out": 25
+    },
+    {
+      "id": "INTENT-12",
+      "mode": "agent",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_calls": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "tool_call_accurate": true,
+      "tokens_in": 7664,
+      "tokens_out": 68
+    },
+    {
+      "id": "INTENT-13",
+      "mode": "agent",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_calls": [
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu"
+      ],
+      "tool_call_accurate": true,
+      "tokens_in": 7688,
+      "tokens_out": 73
+    },
+    {
+      "id": "INTENT-14",
+      "mode": "agent",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_calls": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "tool_call_accurate": true,
+      "tokens_in": 19177,
+      "tokens_out": 163
+    },
+    {
+      "id": "INTENT-15",
+      "mode": "agent",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_calls": [
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "preview_order",
+        "view_cart"
+      ],
+      "tool_call_accurate": true,
+      "tokens_in": 22490,
+      "tokens_out": 103
+    },
+    {
+      "id": "INTENT-16",
+      "mode": "agent",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_calls": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "tool_call_accurate": true,
+      "tokens_in": 6750,
+      "tokens_out": 108
+    },
+    {
+      "id": "INTENT-17",
+      "mode": "agent",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_calls": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "tool_call_accurate": true,
+      "tokens_in": 10118,
+      "tokens_out": 90
+    },
+    {
+      "id": "INTENT-18",
+      "mode": "agent",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_call_accurate": true,
+      "tokens_in": 2120,
+      "tokens_out": 74
+    },
+    {
+      "id": "INTENT-19",
+      "mode": "agent",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_calls": [
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "get_menu"
+      ],
+      "tool_call_accurate": true,
+      "tokens_in": 12901,
+      "tokens_out": 90
+    },
+    {
+      "id": "INTENT-20",
+      "mode": "agent",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_calls": [
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart"
+      ],
+      "tool_call_accurate": true,
+      "tokens_in": 11855,
+      "tokens_out": 107
+    }
+  ]
+}
