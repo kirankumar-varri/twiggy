@@ -54,13 +54,24 @@ func OpenDB(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 		return nil, errors.New("failed to initialize database pool")
 	}
 
-	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := pool.Ping(pingCtx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("database ping failed: %w", sanitizePingErr(err))
+	// Allow one retry so serverless Postgres (e.g. Neon) cold-start wakeups succeed reliably.
+	var pingErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		pingErr = pool.Ping(pingCtx)
+		cancel()
+		if pingErr == nil {
+			return pool, nil
+		}
+		if attempt == 0 && ctx.Err() == nil {
+			select {
+			case <-time.After(1 * time.Second):
+			case <-ctx.Done():
+			}
+		}
 	}
-	return pool, nil
+	pool.Close()
+	return nil, fmt.Errorf("database ping failed: %w", sanitizePingErr(pingErr))
 }
 
 // RunMigrations idempotently applies all *.sql files in dir in lexical order,
