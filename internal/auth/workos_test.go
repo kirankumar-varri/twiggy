@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -343,5 +344,30 @@ func TestWorkOSNoUnverifiedEmailAutoLink(t *testing.T) {
 	}, "Bengaluru")
 	if err != nil || pAgain.UserID != pNew.UserID {
 		t.Fatalf("expected repeat login to resolve %s, got %+v err=%v", pNew.UserID, pAgain, err)
+	}
+
+	// Default WorkOS access tokens omit email and email_verified unless a JWT template is configured.
+	// Confirm such tokens NEVER silently link to an existing Twiggy account; they create an isolated
+	// synthetic @oauth.local user with AllergenProfileCompleted=false and explicit_app approval mode.
+	pNoEmail, err := store.ResolveExternalPrincipal(ctx, "workos", WorkOSClaims{
+		Subject: "sub-no-email-default",
+	}, "Pune")
+	if err != nil {
+		t.Fatalf("expected isolated user creation when email omitted, got %v", err)
+	}
+	if pNoEmail.UserID == reg.User.ID {
+		t.Fatalf("token without email must never link to existing user %s", reg.User.ID)
+	}
+	synth := created[len(created)-1]
+	if !strings.HasSuffix(synth.Email, "@oauth.local") || synth.AllergenProfileCompleted || synth.ApprovalMode != ApprovalModeExplicitApp {
+		t.Fatalf("unexpected synthetic account defaults: %+v", synth)
+	}
+
+	// Repeat login with same subject without email keeps resolving the same isolated account.
+	pNoEmailAgain, err := store.ResolveExternalPrincipal(ctx, "workos", WorkOSClaims{
+		Subject: "sub-no-email-default",
+	}, "Pune")
+	if err != nil || pNoEmailAgain.UserID != pNoEmail.UserID {
+		t.Fatalf("expected repeat no-email login to resolve %s, got %+v err=%v", pNoEmail.UserID, pNoEmailAgain, err)
 	}
 }
