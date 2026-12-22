@@ -1,110 +1,87 @@
-# Twiggy Genie — Deployment Checklist
+# Twiggy Genie — Deployment Checklist (Render Only)
 
 - **Date:** 2026-12-22
-- **Chosen Host:** **Render Free Web Service**
+- **Primary Target:** **Render Docker Web Service** (`region: virginia`, co-located with Neon `aws-us-east-1`)
+- **Documented Fallback:** **Google Cloud Run** (US East region) — only if live testing shows Render buffers or cuts off a 45-second `/agent/stream` SSE turn.
 
-## 1. Why Render Free
+## 1. Platform Decision (Verified Official Docs)
 
-| Criterion | Render Free | Fly.io (No Card) | Cloud Run | Koyeb |
-| --- | --- | --- | --- | --- |
-| Credit card required? | **No (\$0)** | No (\$1 credit) | Yes (billing required) | Yes (\$29 hold) |
-| Idle sleep behaviour | Spins down after **15 min** idle (~30–60s cold start) | Hard-stops after **5 min runtime** even if busy | Scales to zero | Sleeps after 1 hr idle |
-| Long HTTP / SSE support | **Up to 100 min** per response (send `: ping\n\n` every 15–30s) | Good, but blocked by 5-min no-card stop | Good (up to 60 min) | Sluggish (0.1 vCPU) |
+| Criterion | Render Free (`$0/mo`) | Render Starter (`$7/mo`) |
+| --- | --- | --- |
+| Workspace base fee | Hobby `$0/mo` | Hobby `$0/mo` |
+| Credit card required? | **No** | **Yes** |
+| Specs | 512 MB RAM, ~0.1 CPU | 512 MB RAM, 0.5 CPU |
+| Idle sleep / spin-up | Spins down after **15 min** idle (~1 min cold start); 750 free hrs/mo | **Always-on** (zero spin-down) |
+| HTTP / SSE streaming | Supported; `: ping\n\n` every 15s keeps responses alive *(verify 45s live turn post-deploy)* | Supported; `: ping\n\n` every 15s keeps responses alive |
+| Region | `virginia` (US East, next to Neon `aws-us-east-1`) | `virginia` (US East, next to Neon `aws-us-east-1`) |
 
-- **Decision:** Use **Render Free** for zero-cost / no-card deployment; pair with a **keep-warm ping hitting `/healthz`** every **4 minutes** during demos and the hidden evaluation window so both Render and Neon stay warm (Render sleeps at 15 min; Neon Free suspends at 5 min).
-- **SSE resilience:** `internal/agent/stream.go` already emits `: ping\n\n` keep-alives every 15s and cleans up goroutines on disconnect.
-- **DB-touching `/healthz`:** When `DATABASE_URL` is configured, `/healthz` performs a bounded (`2s`) `pool.Ping` check, returning `200 {"status":"ok","db":"ok"}` or `503 {"status":"degraded","db":"error"}` without leaking raw DB errors (in no-DB local runs it returns `200 {"status":"ok","db":"memory"}`). All `cmd/twiggyd` request handlers (`/mcp`, `/graphql`, `/agent/stream`, `/api/eval/token`, `/api/auth/google`, `/api/me`) use `PostgresStore` when `DATABASE_URL` is set.
+- **Official references:** `https://render.com/docs/free`, `https://render.com/pricing`, `https://render.com/docs/regions`, `https://render.com/docs/sse` (retrieved 2026-12-22).
+- **Hidden-test safety recommendation:**
+  - **Free tier** works with a **4-minute external `/healthz` keep-warm ping** (keeps both Render `<15 min` and Neon `<5 min` warm). Risk: if the pinger misses or Render restarts, the first hidden test sees a ~60s cold start.
+  - **Starter (`$7/mo`)** eliminates spin-down risk completely for the grading/demo window (`0.5 CPU` also helps concurrent requests). Only enable Starter after explicit owner approval.
+- **Note:** `render.yaml` stays on `plan: free` by default; no billable setting is enabled without owner approval.
 
-### Keep-Warm Plan (Demo & Eval Window)
-1. Configure an external uptime ping (e.g., cron-job.org / UptimeRobot free tier) to send `GET https://<render-host>/healthz` every **4 minutes** (keeps both Render `<15 min` and Neon `<5 min` warm).
-2. Pause the monitor outside evaluation/demo windows to conserve Neon Free CU-hours (100 CU-hrs/project/month).
-3. Before the hidden test window, run one manual `curl -fsS https://<render-host>/healthz` and one `POST /api/eval/token` smoke check.
+## 2. Source Path for Render (Recommended: Git Repo)
 
-## 2. Database Branching & Environment Split (Neon)
+| Path | Pros | Cons |
+| --- | --- | --- |
+| **A. Fresh Public Git Repo (Recommended)** | Free, zero registry tokens, matches `render.yaml` Blueprint directly, auto-deploys cleanly | Requires creating fresh public repo & clearing old remote first ([PUSH_CHECKLIST.md](./PUSH_CHECKLIST.md)) |
+| **B. Pre-built Docker Image (GHCR / Docker Hub)** | Works before making repo public | Requires scoped registry token & manual image push on every update |
+
+## 3. Database Branching & Environment Split (Neon)
 
 - **App branch:** `twiggy-genie` (`br-winter-tooth-auyvpkkd`) — production/demo data only. **Never run destructive tests here.**
   - `DATABASE_URL` — **pooled (`-pooler`)** connection string, `?sslmode=require` (used by `twiggyd`).
-  - `DATABASE_URL_DIRECT` — **direct (non-pooled)** connection string, `?sslmode=require` (used **only** by `cmd/seed` and migrations).
-- **Test / Eval branch:** `twiggy-test` (`br-long-unit-auhe08s5`) — isolated branch for integration tests and eval runs.
-  - `TEST_DATABASE_URL` — pooled URL for test suite.
-  - `TEST_DATABASE_URL_DIRECT` — direct URL for test migrations/seed.
-- Note: `org-winter-fog-42398534` is Vercel-managed, so isolated branches on project `patient-cell-64234263` are used instead of separate Neon projects.
+  - `DATABASE_URL_DIRECT` — **direct (non-pooled)** connection string, `?sslmode=require` (used **only** for migrations and one-time seed).
+- **Test / Eval branch:** `twiggy-test` (`br-long-unit-auhe08s5`) — isolated branch for tests and eval runs.
 
-## 3. Pre-Deploy & Deploy Checklist
+## 4. Click-by-Click Render Dashboard Setup
 
-- [ ] **Migrations & Seed (direct URL only):**
-  ```powershell
-  go run ./cmd/seed -dsn "$env:DATABASE_URL_DIRECT" -migrations db/migrations -data data/twiggy_genie_v1
-  ```
-  Verify counts: `120` restaurants, `8` flagged, `3000` dishes (`2843` verified, `157` unknown), `29` findings.
-- [ ] **Required Host Env Vars (set in Render Dashboard — never commit):**
-  - `PORT=8080`
-  - `ENV=production`
-  - `DATABASE_URL=<twiggy-genie pooled URL>`
-  - `GEMINI_API_KEY=<project key>`
-  - `GEMINI_MODEL=gemini-3.5-flash-lite` *(note: `gemini-2.5-flash` deprecated Dec 1, 2026)*
-  - `EVAL_ENABLED=true` *(required for hidden test suite calling `POST /api/eval/token`)*
-  - `EVAL_MAX_ACTIVE_USERS=100`
-  - `EVAL_TOKEN_TTL_MIN=30`
-  - `EVAL_RATE_LIMIT_PER_MIN=60`
-  - `ALLOWED_ORIGINS=<exact mobile/web origins, comma-separated; never *>`
-  - `ALLOWED_HOSTS=<render-host>,localhost,127.0.0.1`
-  - `SIM_SPEED=1`
-- [ ] **Verify endpoints on live HTTPS URL:**
-  - `GET /healthz` → `200` (`"db":"ok"`)
-  - `GET /readyz` → `200`
-  - `POST /mcp` without token → `401` + `WWW-Authenticate: Bearer`
-  - `POST /mcp` with `Origin: https://evil.example` → `403`
-  - `POST /api/eval/token` → `200` (`twg_evl_...`, `<200ms` when warm)
-  - Official MCP SDK demo / Inspector lists exactly 8 tools
-- [ ] **Security reminders:**
-  - Never send real PII/tokens/secrets to Gemini Free Tier (unpaid tier allows product improvement / human review per official Terms).
-  - Run `gitleaks` and `govulncheck` clean before release.
-  - Keep `main` clean and verify repo visibility/history before pushing.
-- [ ] **Gemini Cost Estimate (55 eval + 48 adversarial = 103 cases, `gemini-3.5-flash-lite`):**
-  - Avg ~3 model calls/case ≈ ~310 API calls (~3k input tokens + ~400 output tokens/call)
-  - Total ≈ **~930k input tokens, ~124k output tokens**
-  - Paid tier rate (`$0.30/1M` input, `$2.50/1M` output): **`$0.28 + $0.31 ≈ $0.59` total** (Free Tier: `$0.00`, subject to dynamic RPM/RPD caps in AI Studio & `429` exponential backoff).
-
-## 5. Click-by-Click Render Free Setup
-
-1. Push the clean `develop` (or `main` once approved) to your new public GitHub repository.
-2. In the [Render Dashboard](https://dashboard.render.com/), click **New → Blueprint** (or **New → Web Service** and connect the repository).
-   - If using **Blueprint**: Render reads `render.yaml` automatically (`plan: free`, `runtime: docker`, `healthCheckPath: /healthz`, `EVAL_ENABLED=true`, `GEMINI_MODEL=gemini-3.5-flash-lite`).
-   - If creating **Web Service** manually: select **Docker**, **Free** instance, region **Virginia (US East)** *(co-located with Neon `aws-us-east-1` for `<5ms` DB RTT!)*, health check path `/healthz`.
-3. Fill in the 4 secret env vars (`sync: false`):
+1. Push clean local `main` to your **fresh public GitHub repository** per [PUSH_CHECKLIST.md](./PUSH_CHECKLIST.md) (after confirming the new URL and clearing old remote).
+2. In the [Render Dashboard](https://dashboard.render.com/), click **New → Blueprint** and select the new public repo (reads `render.yaml`: `runtime: docker`, `region: virginia`, `plan: free`, `healthCheckPath: /healthz`, `EVAL_ENABLED=true`, `GEMINI_MODEL=gemini-3.5-flash-lite`, `EVAL_RATE_LIMIT_PER_MIN=60`).
+3. Set the secret/host env vars in the **Render Dashboard only** (never commit them):
    - `DATABASE_URL` → Neon `twiggy-genie` **pooled** URL (`-pooler`, `?sslmode=require`).
+   - `DATABASE_URL_DIRECT` → Neon `twiggy-genie` **direct** URL (non-pooled, `?sslmode=require`).
    - `GEMINI_API_KEY` → your Gemini API key.
-   - `ALLOWED_ORIGINS` → exact app/web origin(s), comma-separated (never `*`).
-   - `ALLOWED_HOSTS` → `<your-service>.onrender.com,localhost,127.0.0.1`.
-4. Before sending traffic (one-time per migration), apply migrations & seed on `twiggy-genie` using **`DATABASE_URL_DIRECT`**:
+   - `ALLOWED_HOSTS` → `<your-service>.onrender.com` (no LAN IP, no wildcard).
+   - `ALLOWED_ORIGINS` → `https://<your-service>.onrender.com` (no LAN IP, no wildcard).
+   - *(Optional)* `GOOGLE_CLIENT_IDS` → comma-separated Google OAuth client IDs if enabling `POST /api/auth/google`.
+4. Run migrations & idempotent seed **once** against `DATABASE_URL_DIRECT` (from your machine or a one-off Render job):
    ```powershell
    go run ./cmd/seed -dsn "$env:DATABASE_URL_DIRECT" -migrations db/migrations -data data/twiggy_genie_v1
    ```
-5. Click **Create Web Service** and wait for `/healthz` to report `{"status":"ok","db":"ok"}`.
-6. Run the post-deploy smoke script against the live URL:
+   Verify counts: `120` restaurants, `8` flagged, `3000` dishes (`2843` verified, `157` unknown), `29` findings.
+5. Wait for `/healthz` to return `200 {"status":"ok","db":"ok"}`.
+6. **Keep-warm plan (if staying on Free):** configure a free external uptime ping (e.g., cron-job.org / UptimeRobot) hitting `GET https://<your-service>.onrender.com/healthz` every **4 minutes** during demo and grading windows; pause it afterward to save Neon CU-hours.
+7. **Post-deploy verification:**
    ```bash
    BASE_URL="https://<your-service>.onrender.com" bash scripts/smoke_live.sh
    ```
-7. Enable the 4-minute `/healthz` uptime ping during demo/evaluation windows; pause afterward to save Neon CU-hours.
+   Also confirm `/agent/stream` streams tokens without buffering and completes a 45s turn cleanly; if Render buffers or cuts off SSE, switch to the **Cloud Run (US East)** fallback.
 
-## 6. Build Installable Android APK Against Live Render URL (EAS Cloud Build)
+## 5. Compact Installable Android APK (EAS Cloud Build)
 
-No LAN IP, no cleartext HTTP, no local Android SDK required (free tier: 15 Android builds/month, 45-min cap, low-priority queue):
+Profile settings (compact, non-debuggable, HTTPS-only, no LAN IP, no cleartext):
+- Hermes JS engine on (Expo SDK 52 default)
+- `enableProguardInReleaseBuilds: true` & `enableShrinkResourcesInReleaseBuilds: true` (`expo-build-properties`)
+- `buildArchs: ["arm64-v8a"]`
+- `usesCleartextTraffic: false`
+- Keystores stay in EAS-managed storage (never committed).
 
+Build **only after the Render URL is live**:
 ```powershell
 cd mobile
-
-# 1. Log in to your Expo account (interactive)
 npx eas login
-
-# 2. Point the preview APK strictly at your HTTPS Render backend (never a LAN IP)
 $env:EXPO_PUBLIC_API_URL = "https://<your-service>.onrender.com"
 $env:EXPO_PUBLIC_MCP_URL = "https://<your-service>.onrender.com/mcp"
 $env:EXPO_PUBLIC_USE_MOCK = "false"
-
-# 3. Build the installable preview APK
 npx eas build --platform android --profile preview
 ```
+Download the `.apk` into a git-ignored directory (e.g., `.coord/builds/`), record size + SHA-256 (`Get-FileHash <app.apk> -Algorithm SHA256`), and install via `adb install <app.apk>` or direct phone download (enable *Install unknown apps*).
 
-Alternatively, store `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_MCP_URL` as EAS environment variables (`npx eas env:create --name EXPO_PUBLIC_API_URL --value https://<your-service>.onrender.com --environment preview`) so they never sit in git. Verify the downloaded `.apk` checksum with `Get-FileHash <app.apk> -Algorithm SHA256` before installing via `adb install <app.apk>` or direct phone download.
+## 6. Teardown List
+
+- **Render service:** Dashboard → Service → **Settings** → **Delete Web Service**.
+- **Registry image (only if Path B used):** delete the package/tag from GHCR or Docker Hub and revoke the scoped access token.
+- **Keep-warm monitor:** delete or pause the 4-minute `/healthz` ping.
+- **Secrets:** rotate `GEMINI_API_KEY` or Neon credentials if ever exposed.

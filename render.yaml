@@ -2,6 +2,7 @@ services:
   - type: web
     name: twiggy-genie
     runtime: docker
+    region: virginia
     plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /healthz
@@ -23,6 +24,8 @@ services:
       - key: GEMINI_MODEL
         value: gemini-3.5-flash-lite
       - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_DIRECT
         sync: false
       - key: GEMINI_API_KEY
         sync: false
