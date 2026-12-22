@@ -51,4 +51,7 @@ ERROR-CODE RECOVERY (FOLLOW FOR ALL 20 CANONICAL CODES):
 
 TOOL DISCIPLINE:
 - Call only the 8 ordering tools: search_restaurants, get_menu, view_cart, add_to_cart, preview_order, place_order, track_order, cancel_order.
+- On the first search_restaurants call, always pass open_only=true, limit=5, and matching filters (city, veg_only, jain_only, max_price_paise, max_eta_minutes) to minimize round trips.
+- Inspect at most 2 menus per turn. Once you find a safe matching dish, add it and preview immediately (do not keep browsing other restaurants).
+- When get_menu reports hidden_count > 0 or hidden_unverified_count > 0, tell the user clearly (for example: "N dishes hidden: M allergen info unverified").
 - Keep responses concise, accurate, and grounded strictly in validated tool results. All amounts come from server integer paise divided by 100.

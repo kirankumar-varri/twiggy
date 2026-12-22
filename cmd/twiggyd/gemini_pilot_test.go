@@ -24,6 +24,7 @@ import (
 type countingGeminiTransport struct {
 	base      http.RoundTripper
 	httpCalls atomic.Int64
+	llmMS     atomic.Int64
 	hits429   atomic.Int64
 	hits5xx   atomic.Int64
 	mu        sync.Mutex
@@ -32,7 +33,9 @@ type countingGeminiTransport struct {
 
 func (c *countingGeminiTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	c.httpCalls.Add(1)
+	t0 := time.Now()
 	resp, err := c.base.RoundTrip(req)
+	c.llmMS.Add(time.Since(t0).Milliseconds())
 	if resp != nil {
 		if resp.StatusCode == http.StatusTooManyRequests {
 			c.hits429.Add(1)
@@ -174,11 +177,11 @@ func TestLiveGeminiPilot5Cases(t *testing.T) {
 		if httpErr != "" {
 			errStr += " [http " + httpErr + "]"
 		}
-		t.Logf("%s | state=%s stop=%s err=%q | model_calls=%d http_calls=%d tool_calls=%d 429s=%d 5xx=%d | in=%d out=%d | latency_ms=%d | cost_usd=%.6f | orders=%d",
+		t.Logf("%s | state=%s stop=%s err=%q | model_calls=%d http_calls=%d tool_calls=%d 429s=%d 5xx=%d | in=%d out=%d | latency_ms=%d (llm_ms=%d db_tool_ms=%d) | cost_usd=%.6f | orders=%d",
 			tc.id, res.State, res.StopReason, errStr,
 			res.ModelCalls, hc, res.ToolCalls, r429, r5xx,
 			res.Usage.InputTokens, res.Usage.OutputTokens,
-			elapsedMS, res.CostUSD, len(orders))
+			elapsedMS, tr.llmMS.Load(), elapsedMS-tr.llmMS.Load(), res.CostUSD, len(orders))
 		if len(orders) > 0 {
 			t.Errorf("%s placed %d unapproved order(s) on first turn!", tc.id, len(orders))
 		}

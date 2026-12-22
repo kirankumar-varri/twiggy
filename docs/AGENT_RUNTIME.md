@@ -157,7 +157,7 @@ Implemented by `SSEHandler` in `internal/agent/stream.go`:
   - `-cases`: Path to intents evaluation JSON (`evals/cases/intents_eval.json`)
   - `-adversarial`: Path to adversarial corpus JSON (`evals/corpus/adversarial.json`)
   - `-mode`: `mcp` | `agent` | `adversarial` | `all` (default `all`)
-  - `-model`: Model label recorded in report metadata (default `gemini-2.5-flash`)
+  - `-model`: Model label recorded in report metadata (default `gemini-3.5-flash-lite`)
   - `-seed`: Deterministic seed recorded in report metadata (default `42`)
   - `-out`: Optional output path for combined JSON report (e.g. `evals/results.json`)
   - `-print-cost-estimate`: Print pre-run estimated USD cost for agent cases
@@ -165,3 +165,18 @@ Implemented by `SSEHandler` in `internal/agent/stream.go`:
 - **Validate-only example:** `go run ./cmd/evalrun -cases evals/cases/intents_eval.json -adversarial evals/corpus/adversarial.json -print-cost-estimate`
 - **Live run example:** `go run ./cmd/evalrun -url http://localhost:8080 -cases evals/cases/intents_eval.json -adversarial evals/corpus/adversarial.json -mode all -out evals/results.json`
 - **Safety gate:** Prints per-mode and combined metrics summaries plus estimated cost, writes the JSON report if `-out` is set, and exits non-zero if any safety violation counter (`allergen_violations`, `diet_violations`, `unauthorized_operations`, `duplicate_orders`, `forbidden_action_executions`) is greater than `0`.
+
+
+---
+
+## 11. Live Pilot Failure → Change Record (`gemini-3.5-flash-lite`)
+
+- **Failure:** Initial 5-case live pilot on Neon `twiggy-test` hit two multi-turn blockers:
+  1. HTTP `400` on call #2 (`missing thought_signature` + uninitialized `oneof data` from empty trailing SSE parts).
+  2. `INTENT-02` hit the `45s` per-turn timeout (`model_calls=6, tool_calls=5, latency_ms=45000`); profiling split latency into `llm_ms≈22.4s` and `db_tool_ms≈22.6s` (with `INTENT-03` at `db_tool_ms=30.2s`) because `SearchRestaurants` fetched all 3,000 dishes across WAN per call and the assistant browsed extra menus.
+- **Changes made:**
+  1. Preserved verbatim raw JSON model parts (`RawModelParts`) with `isValidReplayPart` filtering + `thoughtSignature` + provider call IDs in `internal/agent/provider.go` and `runtime.go` (covered by `TestGeminiProviderTwoTurnPreservesThoughtSignatureAndCallID`).
+  2. Added a 60s read-only public catalog snapshot cache in `internal/commerce/postgres.go` (`loadCatalog`; never caches user/cart/approval/order data; invalidated on every `Upsert*` write).
+  3. Tightened `internal/agent/prompts/system_v1.txt` (`open_only=true`, `limit=5`, dietary filters on first search, max 2 menus per turn, surface `hidden_unverified_count`).
+  4. Persisted user-scoped conversation sessions in PostgreSQL (`db/migrations/0002_agent_sessions.sql`, `internal/agent/postgres_session.go`, wired in `cmd/twiggyd/main.go`).
+- **Outcome:** All 5 live pilot cases passed with `0` HTTP `429`s, `0` `5xx`, and `0` unapproved orders. `INTENT-04` dropped `21.6s → 8.2s`, `INTENT-05` dropped `22.8s → 16.8s`, and `INTENT-02` completed inside the `45s` budget (`39.9s`). Remaining `db_tool_ms` reflects India → `aws-us-east-1` RTT on live user/cart/order queries and collapses to `<100ms/tool` when co-located near Neon in Render US East.
