@@ -116,22 +116,31 @@ func WithServerInfo(name, version string) Option {
 	}
 }
 
+// WithResourceMetadataURL sets the RFC 9728 resource_metadata URL included in 401 WWW-Authenticate headers.
+// When empty (default), the 401 WWW-Authenticate header remains bare `Bearer realm="twiggy-mcp"`.
+func WithResourceMetadataURL(url string) Option {
+	return func(s *Server) {
+		s.resourceMetadataURL = strings.TrimSpace(url)
+	}
+}
+
 // Server serves the Twiggy Genie MCP protocol over stateless Streamable HTTP
 // using the official github.com/modelcontextprotocol/go-sdk/mcp server.
 type Server struct {
-	svc              CommerceService
-	auth             Authenticator
-	resources        ResourceReader
-	allowedOrigins   map[string]bool
-	allowedHostExact map[string]bool
-	allowedHostNames map[string]bool
-	logger           *slog.Logger
-	limiter          *tokenRateLimiter
-	maxBodyBytes     int64
-	serverName       string
-	serverVersion    string
-	tools            []registeredTool
-	toolsByName      map[string]registeredTool
+	svc                 CommerceService
+	auth                Authenticator
+	resources           ResourceReader
+	allowedOrigins      map[string]bool
+	allowedHostExact    map[string]bool
+	allowedHostNames    map[string]bool
+	logger              *slog.Logger
+	limiter             *tokenRateLimiter
+	maxBodyBytes        int64
+	serverName          string
+	serverVersion       string
+	resourceMetadataURL string
+	tools               []registeredTool
+	toolsByName         map[string]registeredTool
 
 	sdkServer   *sdkmcp.Server
 	httpHandler *sdkmcp.StreamableHTTPHandler
@@ -381,7 +390,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) writeUnauthorized(w http.ResponseWriter, reason string) {
-	w.Header().Set("WWW-Authenticate", `Bearer realm="twiggy-mcp"`)
+	hdr := `Bearer realm="twiggy-mcp"`
+	if s.resourceMetadataURL != "" {
+		hdr = fmt.Sprintf(`Bearer realm="twiggy-mcp", resource_metadata="%s"`, s.resourceMetadataURL)
+	}
+	w.Header().Set("WWW-Authenticate", hdr)
 	s.logger.Warn("mcp_unauthorized", "outcome", reason)
 	writeHTTPJSONError(w, http.StatusUnauthorized, CodeUnauthenticated, "Authentication required")
 }

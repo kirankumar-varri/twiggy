@@ -24,17 +24,18 @@ import (
 )
 
 type serverDeps struct {
-	cfg       platform.Config
-	logger    *slog.Logger
-	store     *commerce.MemoryStore
-	authStore auth.Authenticator
-	api       resolver.CommerceAPI
-	approvals *approval.Service
-	engine    *commerce.Engine
-	sessions  agent.SessionStore
-	handler   http.Handler
-	dbBacked  bool
-	closeDB   func()
+	cfg            platform.Config
+	logger         *slog.Logger
+	store          *commerce.MemoryStore
+	authStore      auth.Authenticator
+	workOSVerifier *auth.WorkOSJWTVerifier
+	api            resolver.CommerceAPI
+	approvals      *approval.Service
+	engine         *commerce.Engine
+	sessions       agent.SessionStore
+	handler        http.Handler
+	dbBacked       bool
+	closeDB        func()
 }
 
 func buildServer(cfg platform.Config, logger *slog.Logger) *serverDeps {
@@ -83,6 +84,7 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 		memEngine   *commerce.Engine
 		authBackend auth.Authenticator
 		extAuth     auth.ExternalAuthStore
+		workOSStore auth.WorkOSIdentityStore
 		commerceAPI resolver.CommerceAPI
 		gqlAuth     resolver.AuthAPI
 		evalHandler http.HandlerFunc
@@ -103,6 +105,7 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 
 		authBackend = pgAuth
 		extAuth = pgAuth
+		workOSStore = pgAuth
 		commerceAPI = pgStore
 		gqlAuth = resolver.PostgresAuthAdapter{Store: pgAuth}
 		evalHandler = auth.EvalTokenHandlerPG(pgAuth, evalCfg)
@@ -139,6 +142,7 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 
 		authBackend = memAuth
 		extAuth = memAuth
+		workOSStore = memAuth
 		commerceAPI = memEngine
 		gqlAuth = resolver.MemoryAuthAdapter{Store: memAuth}
 		evalHandler = auth.EvalTokenHandler(memAuth, evalCfg)
@@ -147,28 +151,40 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 	}
 
 	mcpAdapter := mcpCommerceAdapter{api: commerceAPI}
-	mcpHandler := mcp.NewServer(
-		mcpAdapter,
-		mcp.WithAuthenticator(mcpAuthAdapter{auth: authBackend}),
+	workOSVerifier := auth.NewWorkOSJWTVerifier(cfg.MCPOAuthIssuer, cfg.MCPOAuthResourceURL)
+	mcpAuth := auth.Authenticator(authBackend)
+	mcpOpts := []mcp.Option{
 		mcp.WithResourceReader(mcpAdapter),
 		mcp.WithAllowedHosts(cfg.AllowedHosts),
 		mcp.WithAllowedOrigins(cfg.AllowedOrigins),
 		mcp.WithLogger(logger),
 		mcp.WithMaxBodyBytes(cfg.MaxBodyBytes),
-	)
+	}
+	if workOSVerifier.Enabled() {
+		mcpAuth = auth.NewMCPAuthenticator(authBackend, workOSVerifier, workOSStore)
+		if metaURL := workOSVerifier.ResourceMetadataURL(); metaURL != "" {
+			mcpOpts = append(mcpOpts, mcp.WithResourceMetadataURL(metaURL))
+		}
+	}
+	mcpOpts = append(mcpOpts, mcp.WithAuthenticator(mcpAuthAdapter{auth: mcpAuth}))
+
+	mcpHandler := mcp.NewServer(mcpAdapter, mcpOpts...)
 
 	deps := &serverDeps{
-		cfg:       cfg,
-		logger:    logger,
-		store:     memStore,
-		authStore: authBackend,
-		api:       commerceAPI,
-		approvals: memApprovs,
-		engine:    memEngine,
-		sessions:  sessions,
-		dbBacked:  dbBacked,
-		closeDB:   closeDB,
+		cfg:            cfg,
+		logger:         logger,
+		store:          memStore,
+		authStore:      authBackend,
+		workOSVerifier: workOSVerifier,
+		api:            commerceAPI,
+		approvals:      memApprovs,
+		engine:         memEngine,
+		sessions:       sessions,
+		dbBacked:       dbBacked,
+		closeDB:        closeDB,
 	}
+
+	metadataHandler := auth.ProtectedResourceMetadataHandler(cfg.MCPOAuthIssuer, cfg.MCPOAuthResourceURL, auth.DefaultUserScopes)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", healthzHandler(dbPing))
@@ -177,6 +193,8 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 	mux.HandleFunc("/api/auth/google", auth.GoogleAuthHandler(extAuth, googleVerifier, func(ip string) bool {
 		return googleAuthLimiter.Allow("gauth:" + ip)
 	}))
+	mux.HandleFunc("/.well-known/oauth-protected-resource", metadataHandler)
+	mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", metadataHandler)
 	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/graphql", resolver.NewExecutableHandler(
 		commerceAPI,

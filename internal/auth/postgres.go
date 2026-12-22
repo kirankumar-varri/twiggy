@@ -59,15 +59,16 @@ func (s *PostgresStore) RegisterUser(ctx context.Context, email, password, name,
 
 	now := s.now().UTC()
 	user := domain.User{
-		ID:           newID("usr_"),
-		Email:        email,
-		Name:         name,
-		Diet:         domain.DietVeg,
-		Allergens:    []string{},
-		City:         city,
-		ApprovalMode: ApprovalModeExplicitApp,
-		Kind:         PrincipalUser,
-		CreatedAt:    now,
+		ID:                       newID("usr_"),
+		Email:                    email,
+		Name:                     name,
+		Diet:                     domain.DietVeg,
+		Allergens:                []string{},
+		AllergenProfileCompleted: false,
+		City:                     city,
+		ApprovalMode:             ApprovalModeExplicitApp,
+		Kind:                     PrincipalUser,
+		CreatedAt:                now,
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -77,9 +78,9 @@ func (s *PostgresStore) RegisterUser(ctx context.Context, email, password, name,
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, `
-		INSERT INTO users (id, email, name, password_hash, kind, diet, allergens, city, approval_mode, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
-	`, user.ID, user.Email, user.Name, pwHash, string(user.Kind), string(user.Diet), user.Allergens, user.City, string(user.ApprovalMode), now)
+		INSERT INTO users (id, email, name, password_hash, kind, diet, allergens, allergen_profile_completed, city, approval_mode, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+	`, user.ID, user.Email, user.Name, pwHash, string(user.Kind), string(user.Diet), user.Allergens, false, user.City, string(user.ApprovalMode), now)
 	if err != nil {
 		mapped := platform.MapPGError(err)
 		if mapped.Code == domain.ErrValidation {
@@ -125,12 +126,12 @@ func (s *PostgresStore) SignIn(ctx context.Context, email, password string) (Ses
 		expiresAtPtr *time.Time
 	)
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, email, name, password_hash, kind, diet, allergens, city, budget_paise, approval_mode, expires_at, created_at
+		SELECT id, email, name, password_hash, kind, diet, allergens, allergen_profile_completed, city, budget_paise, approval_mode, expires_at, created_at
 		FROM users
 		WHERE email = $1
 	`, email).Scan(
 		&user.ID, &user.Email, &user.Name, &pwHash,
-		&kindStr, &dietStr, &allergens, &user.City,
+		&kindStr, &dietStr, &allergens, &user.AllergenProfileCompleted, &user.City,
 		&user.BudgetPaise, &modeStr, &expiresAtPtr, &user.CreatedAt,
 	)
 	now := s.now().UTC()
@@ -200,14 +201,14 @@ func (s *PostgresStore) RefreshSession(ctx context.Context, refreshToken string)
 	)
 	err = tx.QueryRow(ctx, `
 		SELECT s.id, s.expires_at, s.revoked_at,
-		       u.id, u.email, u.name, u.kind, u.diet, u.allergens, u.city, u.budget_paise, u.approval_mode, u.expires_at, u.created_at
+		       u.id, u.email, u.name, u.kind, u.diet, u.allergens, u.allergen_profile_completed, u.city, u.budget_paise, u.approval_mode, u.expires_at, u.created_at
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.refresh_token_hash = $1
 		FOR UPDATE OF s
 	`, refHash).Scan(
 		&sesID, &sesExpires, &sesRevoked,
-		&user.ID, &user.Email, &user.Name, &kindStr, &dietStr, &allergens,
+		&user.ID, &user.Email, &user.Name, &kindStr, &dietStr, &allergens, &user.AllergenProfileCompleted,
 		&user.City, &user.BudgetPaise, &modeStr, &userExpires, &user.CreatedAt,
 	)
 	if err != nil {
@@ -500,16 +501,17 @@ func (s *PostgresStore) CreateEvalPrincipal(ctx context.Context, profile domain.
 		city = "Bengaluru"
 	}
 	user := domain.User{
-		ID:           id,
-		Email:        id + "@eval.local",
-		Name:         "Eval User",
-		Diet:         diet,
-		Allergens:    nonNilStrings(profile.Allergens),
-		City:         city,
-		BudgetPaise:  profile.BudgetPaise,
-		ApprovalMode: mode,
-		Kind:         PrincipalEval,
-		CreatedAt:    now,
+		ID:                       id,
+		Email:                    id + "@eval.local",
+		Name:                     "Eval User",
+		Diet:                     diet,
+		Allergens:                nonNilStrings(profile.Allergens),
+		AllergenProfileCompleted: true,
+		City:                     city,
+		BudgetPaise:              profile.BudgetPaise,
+		ApprovalMode:             mode,
+		Kind:                     PrincipalEval,
+		CreatedAt:                now,
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -537,9 +539,9 @@ func (s *PostgresStore) CreateEvalPrincipal(ctx context.Context, profile domain.
 	}
 
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO users (id, email, name, kind, diet, allergens, city, budget_paise, approval_mode, expires_at, created_at, updated_at)
-		VALUES ($1, $2, $3, 'eval', $4, $5, $6, $7, $8, $9, $10, $10)
-	`, user.ID, user.Email, user.Name, string(user.Diet), user.Allergens, user.City, user.BudgetPaise, string(user.ApprovalMode), exp, now); err != nil {
+		INSERT INTO users (id, email, name, kind, diet, allergens, allergen_profile_completed, city, budget_paise, approval_mode, expires_at, created_at, updated_at)
+		VALUES ($1, $2, $3, 'eval', $4, $5, $6, $7, $8, $9, $10, $11, $11)
+	`, user.ID, user.Email, user.Name, string(user.Diet), user.Allergens, true, user.City, user.BudgetPaise, string(user.ApprovalMode), exp, now); err != nil {
 		return domain.User{}, "", time.Time{}, platform.MapPGError(err)
 	}
 
@@ -599,10 +601,10 @@ func (s *PostgresStore) GetUser(ctx context.Context, userID string) (domain.User
 		allergens []string
 	)
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, email, name, kind, diet, allergens, city, budget_paise, approval_mode, created_at
+		SELECT id, email, name, kind, diet, allergens, allergen_profile_completed, city, budget_paise, approval_mode, created_at
 		FROM users
 		WHERE id = $1
-	`, userID).Scan(&u.ID, &u.Email, &u.Name, &kindStr, &dietStr, &allergens, &u.City, &u.BudgetPaise, &modeStr, &u.CreatedAt)
+	`, userID).Scan(&u.ID, &u.Email, &u.Name, &kindStr, &dietStr, &allergens, &u.AllergenProfileCompleted, &u.City, &u.BudgetPaise, &modeStr, &u.CreatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.User{}, domain.NewError(domain.ErrNotFound, "user not found")

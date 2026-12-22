@@ -73,7 +73,8 @@ func (r *mutationResolver) UpdateProfile(ctx context.Context, input model.Update
 		in.Diet = &d
 	}
 	if input.Allergens != nil {
-		al := append([]string(nil), input.Allergens...)
+		al := make([]string, len(input.Allergens))
+		copy(al, input.Allergens)
 		in.Allergens = &al
 	}
 	if input.BudgetPaise != nil {

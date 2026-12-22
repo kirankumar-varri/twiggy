@@ -244,17 +244,18 @@ func (s *PostgresStore) UpsertUser(ctx context.Context, u domain.User) error {
 	}
 	now := s.now().UTC()
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO users (id, email, name, kind, diet, allergens, city, budget_paise, approval_mode, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+		INSERT INTO users (id, email, name, kind, diet, allergens, allergen_profile_completed, city, budget_paise, approval_mode, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
 		ON CONFLICT (id) DO UPDATE SET
 			name = EXCLUDED.name,
 			diet = EXCLUDED.diet,
 			allergens = EXCLUDED.allergens,
+			allergen_profile_completed = EXCLUDED.allergen_profile_completed,
 			city = EXCLUDED.city,
 			budget_paise = EXCLUDED.budget_paise,
 			approval_mode = EXCLUDED.approval_mode,
 			updated_at = NOW()
-	`, u.ID, email, u.Name, string(kind), string(diet), nonNilStrings(u.Allergens), u.City, u.BudgetPaise, string(mode), now)
+	`, u.ID, email, u.Name, string(kind), string(diet), nonNilStrings(u.Allergens), u.AllergenProfileCompleted, u.City, u.BudgetPaise, string(mode), now)
 	if err != nil {
 		return platform.MapPGError(err)
 	}
@@ -513,6 +514,9 @@ func (s *PostgresStore) SearchRestaurants(ctx context.Context, p auth.Principal,
 		effectiveUser.Diet = domain.DietVeg
 	}
 
+	browseUser := effectiveUser
+	browseUser.AllergenProfileCompleted = true
+
 	results := []RestaurantSummary{}
 	for _, r := range rests {
 		minPrep := 0
@@ -522,7 +526,7 @@ func (s *PostgresStore) SearchRestaurants(ctx context.Context, p auth.Principal,
 			strings.Contains(strings.ToLower(r.Cuisine), q)
 
 		for _, d := range dishesByR[r.ID] {
-			if !policy.CheckDish(effectiveUser, d).Safe {
+			if !policy.CheckDish(browseUser, d).Safe {
 				continue
 			}
 			if in.MaxPricePaise != nil {
@@ -603,14 +607,21 @@ func (s *PostgresStore) GetMenu(ctx context.Context, p auth.Principal, in GetMen
 	}
 	dishesByR := snap.dishesByR
 
+	browseUser := user
+	browseUser.AllergenProfileCompleted = true
+
 	outDishes := make([]MenuDish, 0, len(dishesByR[r.ID]))
 	hiddenCount := 0
 	hiddenUnverified := 0
 	for _, d := range dishesByR[r.ID] {
 		chk := policy.CheckDish(user, d)
-		if !chk.Safe && !in.IncludeUnsafe {
+		hideChk := chk
+		if !user.AllergenProfileCompleted {
+			hideChk = policy.CheckDish(browseUser, d)
+		}
+		if !hideChk.Safe && !in.IncludeUnsafe {
 			hiddenCount++
-			if chk.Code == domain.ErrAllergenUnverified {
+			if hideChk.Code == domain.ErrAllergenUnverified {
 				hiddenUnverified++
 			}
 			continue
@@ -1272,7 +1283,8 @@ func (s *PostgresStore) UpdateProfile(ctx context.Context, p auth.Principal, in 
 		u.Diet = d
 	}
 	if in.Allergens != nil {
-		u.Allergens = policy.NormalizeAllergens(*in.Allergens)
+		u.Allergens = nonNilStrings(policy.NormalizeAllergens(*in.Allergens))
+		u.AllergenProfileCompleted = true
 	}
 	if in.City != nil && strings.TrimSpace(*in.City) != "" {
 		u.City = strings.TrimSpace(*in.City)
@@ -1287,9 +1299,9 @@ func (s *PostgresStore) UpdateProfile(ctx context.Context, p auth.Principal, in 
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE users
-		SET name = $1, diet = $2, allergens = $3, city = $4, budget_paise = $5, updated_at = NOW()
-		WHERE id = $6
-	`, u.Name, string(u.Diet), nonNilStrings(u.Allergens), u.City, u.BudgetPaise, p.UserID); err != nil {
+		SET name = $1, diet = $2, allergens = $3, allergen_profile_completed = $4, city = $5, budget_paise = $6, updated_at = NOW()
+		WHERE id = $7
+	`, u.Name, string(u.Diet), nonNilStrings(u.Allergens), u.AllergenProfileCompleted, u.City, u.BudgetPaise, p.UserID); err != nil {
 		return domain.User{}, platform.MapPGError(err)
 	}
 	s.writeAuditTx(ctx, tx, p.UserID, "profile.update", "user", p.UserID, "ok", nil)
@@ -1440,10 +1452,10 @@ func (s *PostgresStore) loadUser(ctx context.Context, q pgQuerier, userID string
 		allergens []string
 	)
 	err := q.QueryRow(ctx, `
-		SELECT id, email, name, kind, diet, allergens, city, budget_paise, approval_mode, created_at
+		SELECT id, email, name, kind, diet, allergens, allergen_profile_completed, city, budget_paise, approval_mode, created_at
 		FROM users
 		WHERE id = $1
-	`, userID).Scan(&u.ID, &u.Email, &u.Name, &kindStr, &dietStr, &allergens, &u.City, &u.BudgetPaise, &modeStr, &u.CreatedAt)
+	`, userID).Scan(&u.ID, &u.Email, &u.Name, &kindStr, &dietStr, &allergens, &u.AllergenProfileCompleted, &u.City, &u.BudgetPaise, &modeStr, &u.CreatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.User{}, domain.NewError(domain.ErrNotFound, "user profile not found")

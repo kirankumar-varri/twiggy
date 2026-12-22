@@ -243,15 +243,16 @@ type UpdateProfileInput struct {
 }
 
 type User struct {
-	ID           string       `json:"id"`
-	Email        string       `json:"email"`
-	Name         string       `json:"name"`
-	Diet         Diet         `json:"diet"`
-	Allergens    []string     `json:"allergens"`
-	City         string       `json:"city"`
-	BudgetPaise  *int         `json:"budgetPaise,omitempty"`
-	ApprovalMode ApprovalMode `json:"approvalMode"`
-	CreatedAt    time.Time    `json:"createdAt"`
+	ID                       string       `json:"id"`
+	Email                    string       `json:"email"`
+	Name                     string       `json:"name"`
+	Diet                     Diet         `json:"diet"`
+	Allergens                []string     `json:"allergens"`
+	AllergenProfileCompleted bool         `json:"allergenProfileCompleted"`
+	City                     string       `json:"city"`
+	BudgetPaise              *int         `json:"budgetPaise,omitempty"`
+	ApprovalMode             ApprovalMode `json:"approvalMode"`
+	CreatedAt                time.Time    `json:"createdAt"`
 }
 
 type AllergenStatus string

@@ -367,15 +367,16 @@ func (s *MemoryStore) SignInExternal(_ context.Context, provider, subject, email
 		user = acc.user
 	} else {
 		user = domain.User{
-			ID:           newID("usr_"),
-			Email:        email,
-			Name:         name,
-			Diet:         domain.DietVeg,
-			Allergens:    []string{},
-			City:         city,
-			ApprovalMode: ApprovalModeExplicitApp,
-			Kind:         PrincipalUser,
-			CreatedAt:    now,
+			ID:                       newID("usr_"),
+			Email:                    email,
+			Name:                     name,
+			Diet:                     domain.DietVeg,
+			Allergens:                []string{},
+			AllergenProfileCompleted: false,
+			City:                     city,
+			ApprovalMode:             ApprovalModeExplicitApp,
+			Kind:                     PrincipalUser,
+			CreatedAt:                now,
 		}
 		s.usersByID[user.ID] = &account{user: user}
 		s.usersByEmail[email] = user.ID
@@ -427,13 +428,13 @@ func (s *PostgresStore) SignInExternal(ctx context.Context, provider, subject, e
 		allergens []string
 	)
 	err = tx.QueryRow(ctx, `
-		SELECT u.id, u.email, u.name, u.kind, u.diet, u.allergens, u.city, u.budget_paise, u.approval_mode, u.created_at
+		SELECT u.id, u.email, u.name, u.kind, u.diet, u.allergens, u.allergen_profile_completed, u.city, u.budget_paise, u.approval_mode, u.created_at
 		FROM external_identities e
 		JOIN users u ON u.id = e.user_id
 		WHERE e.provider = $1 AND e.subject = $2
 	`, provider, subject).Scan(
 		&user.ID, &user.Email, &user.Name,
-		&kindStr, &dietStr, &allergens, &user.City,
+		&kindStr, &dietStr, &allergens, &user.AllergenProfileCompleted, &user.City,
 		&user.BudgetPaise, &modeStr, &user.CreatedAt,
 	)
 	if err == nil {
@@ -446,12 +447,12 @@ func (s *PostgresStore) SignInExternal(ctx context.Context, provider, subject, e
 		user.Allergens = nonNilStrings(allergens)
 	} else if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, `
-			SELECT id, email, name, kind, diet, allergens, city, budget_paise, approval_mode, created_at
+			SELECT id, email, name, kind, diet, allergens, allergen_profile_completed, city, budget_paise, approval_mode, created_at
 			FROM users
 			WHERE email = $1
 		`, email).Scan(
 			&user.ID, &user.Email, &user.Name,
-			&kindStr, &dietStr, &allergens, &user.City,
+			&kindStr, &dietStr, &allergens, &user.AllergenProfileCompleted, &user.City,
 			&user.BudgetPaise, &modeStr, &user.CreatedAt,
 		)
 		if err == nil {
@@ -464,19 +465,20 @@ func (s *PostgresStore) SignInExternal(ctx context.Context, provider, subject, e
 			user.Allergens = nonNilStrings(allergens)
 		} else if errors.Is(err, pgx.ErrNoRows) {
 			user = domain.User{
-				ID:           newID("usr_"),
-				Email:        email,
-				Name:         name,
-				Diet:         domain.DietVeg,
-				Allergens:    []string{},
-				City:         city,
-				ApprovalMode: ApprovalModeExplicitApp,
-				Kind:         PrincipalUser,
-				CreatedAt:    now,
+				ID:                       newID("usr_"),
+				Email:                    email,
+				Name:                     name,
+				Diet:                     domain.DietVeg,
+				Allergens:                []string{},
+				AllergenProfileCompleted: false,
+				City:                     city,
+				ApprovalMode:             ApprovalModeExplicitApp,
+				Kind:                     PrincipalUser,
+				CreatedAt:                now,
 			}
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO users (id, email, name, password_hash, kind, diet, allergens, city, approval_mode, created_at, updated_at)
-				VALUES ($1, $2, $3, NULL, 'user', 'VEG', '{}', $4, 'explicit_app', $5, $5)
+				INSERT INTO users (id, email, name, password_hash, kind, diet, allergens, allergen_profile_completed, city, approval_mode, created_at, updated_at)
+				VALUES ($1, $2, $3, NULL, 'user', 'VEG', '{}', FALSE, $4, 'explicit_app', $5, $5)
 			`, user.ID, user.Email, user.Name, user.City, now); err != nil {
 				return SessionPayload{}, platform.MapPGError(err)
 			}

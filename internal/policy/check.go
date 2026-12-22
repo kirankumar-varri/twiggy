@@ -15,6 +15,9 @@ type DishCheckResult struct {
 	Reasons []string
 }
 
+// AllergenProfileIncompleteReason is returned whenever a user has not explicitly saved their allergen profile.
+const AllergenProfileIncompleteReason = "Complete your allergen profile in Twiggy Genie before ordering — we never assume you have no allergies."
+
 // CheckDish enforces diet hierarchy, strict Jain rules, and multi-layer allergen checks.
 func CheckDish(user domain.User, dish domain.Dish) DishCheckResult {
 	var reasons []string
@@ -24,6 +27,12 @@ func CheckDish(user domain.User, dish domain.Dish) DishCheckResult {
 		if primaryCode == "" {
 			primaryCode = code
 		}
+	}
+
+	// 0. Fail closed when user has not explicitly completed their allergen profile.
+	if !user.AllergenProfileCompleted {
+		setCode(domain.ErrAllergenUnverified)
+		reasons = append(reasons, AllergenProfileIncompleteReason)
 	}
 
 	// 1. Diet hierarchy: VEG < EGG < NONVEG; JAIN requires VEG + jain_friendly + root-veg scan.
