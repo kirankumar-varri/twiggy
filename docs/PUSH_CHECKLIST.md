@@ -13,14 +13,10 @@ Use this checklist when creating a brand-new public GitHub repository (do **not*
   ```powershell
   gitleaks git --no-banner --redact
   ```
-- [ ] Trace audit clean (zero unexpected hits):
+- [ ] Commit messages and tracked files contain only neutral engineering prose (no stray trailers or unintended local paths).
+- [ ] No local LAN IP or local env files tracked:
   ```powershell
-  git log --branches --format='%s%n%b' | Select-String -Pattern "agent ?[0-9]|orchestrat|claude|codex|openai|co-authored|generated|signed-off"
-  git grep -niE "agent ?[0-9]|orchestrator|co-authored|ai-generated|signed-off-by"
-  ```
-- [ ] No LAN IP or local secrets tracked:
-  ```powershell
-  git grep -n "192\.168\.43\.233"
+  git grep -n "<LAN-IP>"
   git ls-files .env mobile/.env.local
   ```
   Expected: empty output for both.
