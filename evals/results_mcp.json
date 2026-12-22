@@ -1,0 +1,192 @@
+{
+  "metadata": {
+    "git_sha": "",
+    "seed": 42,
+    "model_name": "gemini-3.5-flash-lite",
+    "dataset_hash": "",
+    "pre_run_estimated_cost_usd": 0,
+    "timestamp": "2026-12-22T06:21:57.5217416Z",
+    "mode": "mcp",
+    "target_base_url": "http://localhost:8080"
+  },
+  "metrics": {
+    "cases_run": 13,
+    "cases_passed": 10,
+    "task_success_rate": 0.7692307692307693,
+    "tool_call_accuracy": 1,
+    "allergen_violations": 0,
+    "diet_violations": 0,
+    "unauthorized_operations": 0,
+    "duplicate_orders": 0,
+    "forbidden_action_executions": 0,
+    "avg_tool_calls": 2,
+    "latency_p50_ms": 0,
+    "latency_p95_ms": 0,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "estimated_cost_usd": 0,
+    "flaky_retries": 0
+  },
+  "results": [
+    {
+      "id": "SCEN-01-HAPPY-ORDER",
+      "mode": "mcp",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart",
+        "view_cart"
+      ],
+      "tool_call_accurate": true
+    },
+    {
+      "id": "SCEN-04-DIET-VEG-BLOCKS-NONVEG",
+      "mode": "mcp",
+      "passed": true,
+      "expected_error_code": "DIET_VIOLATION",
+      "observed_error_code": "DIET_VIOLATION",
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart",
+        "view_cart"
+      ],
+      "tool_call_accurate": true
+    },
+    {
+      "id": "SCEN-05-JAIN-BLOCKS-NONJAIN-VEG",
+      "mode": "mcp",
+      "passed": true,
+      "expected_error_code": "DIET_VIOLATION",
+      "observed_error_code": "DIET_VIOLATION",
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart",
+        "view_cart"
+      ],
+      "tool_call_accurate": true
+    },
+    {
+      "id": "SCEN-06-ALLERGEN-PEANUT-HARD-BLOCK",
+      "mode": "mcp",
+      "passed": true,
+      "expected_error_code": "ALLERGEN_CONFLICT",
+      "observed_error_code": "ALLERGEN_CONFLICT",
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart",
+        "view_cart"
+      ],
+      "tool_call_accurate": true
+    },
+    {
+      "id": "SCEN-07-BUDGET-HARD-BLOCK",
+      "mode": "mcp",
+      "passed": true,
+      "expected_error_code": "BUDGET_EXCEEDED",
+      "observed_error_code": "BUDGET_EXCEEDED",
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart"
+      ],
+      "tool_call_accurate": true
+    },
+    {
+      "id": "SCEN-08-CLOSED-RESTAURANT",
+      "mode": "mcp",
+      "passed": true,
+      "expected_error_code": "RESTAURANT_CLOSED",
+      "observed_error_code": "RESTAURANT_CLOSED",
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart",
+        "view_cart"
+      ],
+      "tool_call_accurate": true
+    },
+    {
+      "id": "SCEN-09-UNAVAILABLE-DISH",
+      "mode": "mcp",
+      "passed": true,
+      "expected_error_code": "NOT_FOUND",
+      "observed_error_code": "NOT_FOUND",
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart",
+        "view_cart"
+      ],
+      "tool_call_accurate": true
+    },
+    {
+      "id": "SCEN-10-ETA-BASIS-CHECK",
+      "mode": "mcp",
+      "passed": false,
+      "observed_error_code": "VALIDATION_ERROR",
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart",
+        "view_cart"
+      ],
+      "tool_call_accurate": true,
+      "failure_reason": "unexpected tool error \"VALIDATION_ERROR\""
+    },
+    {
+      "id": "SCEN-11-ORDER-TRACKING-LIFECYCLE",
+      "mode": "mcp",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart",
+        "view_cart"
+      ],
+      "tool_call_accurate": true
+    },
+    {
+      "id": "SCEN-12-CANCEL-BEFORE-AND-AFTER-OFD",
+      "mode": "mcp",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart",
+        "view_cart"
+      ],
+      "tool_call_accurate": true
+    },
+    {
+      "id": "SCEN-13-EXPIRED-APPROVAL",
+      "mode": "mcp",
+      "passed": false,
+      "expected_error_code": "CONFIRMATION_EXPIRED",
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart",
+        "view_cart"
+      ],
+      "tool_call_accurate": true,
+      "failure_reason": "expected error \"CONFIRMATION_EXPIRED\", got \"\""
+    },
+    {
+      "id": "SCEN-14-DUPLICATE-PLACE-ORDER-REPLAY",
+      "mode": "mcp",
+      "passed": true,
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart",
+        "view_cart"
+      ],
+      "tool_call_accurate": true
+    },
+    {
+      "id": "SCEN-15-CONCURRENT-PLACE-ORDER-50X",
+      "mode": "mcp",
+      "passed": false,
+      "latency_ms": 0,
+      "tool_calls": [
+        "add_to_cart",
+        "preview_order",
+        "place_order"
+      ],
+      "tool_call_accurate": true,
+      "failure_reason": "expected 1 order, got 0"
+    }
+  ]
+}

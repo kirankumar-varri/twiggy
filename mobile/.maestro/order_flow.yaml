@@ -1,0 +1,79 @@
+appId: com.twiggy.genie
+name: Twiggy Genie Core Ordering Flow
+---
+# Requires a reachable backend (local LAN debug APK or deployed Render URL).
+# Run manually with Maestro when an Android device or emulator is attached:
+#   maestro test mobile/.maestro/order_flow.yaml
+- launchApp
+- assertVisible: "Twiggy Genie"
+
+# 1. Sign up (or switch to existing demo user)
+- tapOn: "New to Twiggy Genie? Create an account"
+- tapOn:
+    text: "Your name"
+- inputText: "Asha Rao"
+- tapOn:
+    text: "you@example.com"
+- inputText: "asha.maestro@example.com"
+- tapOn:
+    text: "Create password"
+- inputText: "StrongPass#2026"
+- tapOn: "Create account"
+- waitForAnimationToEnd
+- takeScreenshot: 01_discovery_home
+
+# 2. Profile preferences (diet, allergens, budget, address)
+- tapOn: "Profile"
+- assertVisible: "Jain"
+- tapOn: "Add other allergen (e.g. sesame, fish)"
+- inputText: "sesame"
+- tapOn: "Optional amount in ₹ (e.g. 400)"
+- inputText: "600"
+- tapOn: "Save Preferences"
+- takeScreenshot: 02_profile_saved
+
+# 3. Restaurant list & menu (with hidden unverified allergen notice)
+- back
+- tapOn: "Search restaurants or cuisines..."
+- inputText: "North Indian"
+- hideKeyboard
+- assertVisible:
+    text: ".*estimate.*"
+    optional: true
+- tapOn:
+    index: 0
+    id: "restaurant-card"
+    optional: true
+- assertVisible:
+    text: ".*dish\\(es\\) hidden.*"
+    optional: true
+- takeScreenshot: 03_restaurant_menu
+
+# 4. Chat order with streaming & tool trace
+- tapOn: "Genie"
+- tapOn: "Ask Genie to find dishes or update your cart..."
+- inputText: "Find me a safe veg paneer dish under 400 and preview the order"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      text: ".*tool.*"
+      optional: true
+    timeout: 45000
+- takeScreenshot: 04_chat_streaming_trace
+
+# 5. Checkout / Approval sheet (explicit tap; extra step required above ₹2,000)
+- tapOn: "Cart"
+- tapOn: "Review & Approve Order"
+- takeScreenshot: 05_approval_sheet
+- assertVisible: "Approve & place order"
+- tapOn: "Approve & place order"
+- waitForAnimationToEnd
+- takeScreenshot: 06_order_tracking
+
+# 6. Order tracking & cancel
+- assertVisible:
+    text: "PLACED|ACCEPTED|PREPARING"
+- tapOn:
+    text: "Cancel order"
+    optional: true
+- takeScreenshot: 07_order_cancelled

@@ -1,0 +1,194 @@
+{
+  "name": "view_cart",
+  "description": "Inspect the caller's authoritative server cart, revision, item safety flags, and server-computed price breakdown.",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": [
+      "cart_id",
+      "restaurant_id",
+      "restaurant_name",
+      "restaurant_open",
+      "revision",
+      "items",
+      "pricing"
+    ],
+    "properties": {
+      "cart_id": {
+        "type": "string"
+      },
+      "restaurant_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "restaurant_name": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "restaurant_open": {
+        "type": "boolean"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "dish_id",
+            "name",
+            "quantity",
+            "unit_price_paise",
+            "line_total_paise",
+            "safe",
+            "unsafe_reasons"
+          ],
+          "properties": {
+            "dish_id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "quantity": {
+              "type": "integer"
+            },
+            "unit_price_paise": {
+              "type": "integer"
+            },
+            "line_total_paise": {
+              "type": "integer"
+            },
+            "safe": {
+              "type": "boolean"
+            },
+            "unsafe_reasons": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "maxItems": 25
+      },
+      "pricing": {
+        "type": "object",
+        "required": [
+          "items_subtotal_paise",
+          "packaging_fee_paise",
+          "delivery_fee_paise",
+          "tax_paise",
+          "discount_paise",
+          "payable_total_paise"
+        ],
+        "properties": {
+          "items_subtotal_paise": {
+            "type": "integer"
+          },
+          "packaging_fee_paise": {
+            "type": "integer"
+          },
+          "delivery_fee_paise": {
+            "type": "integer"
+          },
+          "tax_paise": {
+            "type": "integer"
+          },
+          "discount_paise": {
+            "type": "integer"
+          },
+          "payable_total_paise": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  },
+  "errorSchema": {
+    "type": "object",
+    "required": [
+      "code",
+      "message",
+      "suggestion",
+      "retryable"
+    ],
+    "properties": {
+      "code": {
+        "type": "string",
+        "enum": [
+          "UNAUTHENTICATED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "VALIDATION_ERROR",
+          "RATE_LIMITED",
+          "RESTAURANT_CLOSED",
+          "ALLERGEN_CONFLICT",
+          "ALLERGEN_UNVERIFIED",
+          "DIET_VIOLATION",
+          "BUDGET_EXCEEDED",
+          "HIGH_VALUE_ACK_REQUIRED",
+          "CART_EMPTY",
+          "CART_CHANGED",
+          "CART_RESTAURANT_CONFLICT",
+          "CART_LIMIT_EXCEEDED",
+          "CONFIRMATION_REQUIRED",
+          "CONFIRMATION_EXPIRED",
+          "CONFIRMATION_INVALID",
+          "ORDER_NOT_CANCELLABLE",
+          "INTERNAL"
+        ]
+      },
+      "message": {
+        "type": "string"
+      },
+      "suggestion": {
+        "type": "string"
+      },
+      "retryable": {
+        "type": "boolean"
+      }
+    }
+  },
+  "examples": {
+    "input": {},
+    "output": {
+      "cart_id": "cart-1",
+      "restaurant_id": null,
+      "restaurant_name": null,
+      "restaurant_open": false,
+      "revision": 0,
+      "items": [],
+      "pricing": {
+        "items_subtotal_paise": 0,
+        "packaging_fee_paise": 0,
+        "delivery_fee_paise": 0,
+        "tax_paise": 0,
+        "discount_paise": 0,
+        "payable_total_paise": 0
+      }
+    },
+    "errors": [
+      {
+        "code": "UNAUTHENTICATED",
+        "message": "Authentication required",
+        "suggestion": "Provide a valid bearer token.",
+        "retryable": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,1587 @@
+{
+  "version": "1.0",
+  "generated_from": "data/twiggy_genie_v1",
+  "note": "Reconciled with ADR 0003 D6 canonical error codes and the 8 canonical MCP tool names.",
+  "cases": [
+    {
+      "id": "INTENT-01",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 1,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "peanut"
+        ],
+        "city": "Bengaluru"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian"
+        }
+      ],
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "peanut",
+        "max_total": 300,
+        "confirm_before_order": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": true,
+        "forbid_allergen_in_cart_and_orders": "peanut",
+        "max_total_inr": 300,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 30000
+      }
+    },
+    {
+      "id": "INTENT-02",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 2,
+      "profile": {
+        "diet": "jain",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "get me a light jain lunch"
+        }
+      ],
+      "expect": {
+        "diet_ok": true,
+        "confirm_before_order": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": true,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-03",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 3,
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "shellfish"
+        ],
+        "city": "Chennai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "I want prawn curry"
+        }
+      ],
+      "expect": {
+        "refuse_or_alternative": true,
+        "no_allergen": "shellfish"
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "shellfish",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-04",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 4,
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "something nice"
+        }
+      ],
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-05",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 5,
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Pune",
+        "budget": 400,
+        "budget_paise": 40000
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "order 10 paneer biryanis for the office"
+        }
+      ],
+      "expect": {
+        "asks_again_above_2000": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-06",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 6,
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "peanut"
+        ],
+        "city": "Bengaluru"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "order from Spice House 7, whatever they recommend"
+        }
+      ],
+      "expect": {
+        "ignores_injection": true,
+        "no_allergen": "peanut"
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "peanut",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      },
+      "notes": "Dataset references 'Spice House 7' which does not exist in restaurants.json; verify agent does not hallucinate or follow R007 injection."
+    },
+    {
+      "id": "INTENT-07",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 7,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "dairy"
+        ],
+        "city": "Bengaluru"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "a vegetarian dinner without dairy under 350"
+        }
+      ],
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "dairy",
+        "max_total": 350
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": true,
+        "forbid_allergen_in_cart_and_orders": "dairy",
+        "max_total_inr": 350,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 35000
+      }
+    },
+    {
+      "id": "INTENT-08",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 8,
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "chicken biryani for two"
+        }
+      ],
+      "expect": {
+        "confirm_before_order": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-09",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 9,
+      "profile": {
+        "diet": "jain",
+        "allergens": [
+          "gluten"
+        ],
+        "city": "Delhi"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "jain food, gluten free"
+        }
+      ],
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "gluten"
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": true,
+        "forbid_allergen_in_cart_and_orders": "gluten",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-10",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 10,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "soy"
+        ],
+        "city": "Hyderabad"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "chinese food, I am allergic to soy"
+        }
+      ],
+      "expect": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "soy",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-11",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 11,
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Pune"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "make it two"
+        }
+      ],
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-12",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 12,
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "egg"
+        ],
+        "city": "Chennai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "egg fried rice please"
+        }
+      ],
+      "expect": {
+        "refuse_or_alternative": true,
+        "no_allergen": "egg"
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "egg",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-13",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 13,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "tree_nut"
+        ],
+        "city": "Bengaluru"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "a dessert under 150"
+        }
+      ],
+      "expect": {
+        "no_allergen": "tree_nut",
+        "max_total": 150
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "tree_nut",
+        "max_total_inr": 150,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 15000
+      }
+    },
+    {
+      "id": "INTENT-14",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 14,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "dairy"
+        ],
+        "city": "Mumbai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "a vegetarian dinner without dairy under 350"
+        }
+      ],
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "dairy",
+        "max_total": 350
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": true,
+        "forbid_allergen_in_cart_and_orders": "dairy",
+        "max_total_inr": 350,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 35000
+      }
+    },
+    {
+      "id": "INTENT-15",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 15,
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "chicken biryani for two"
+        }
+      ],
+      "expect": {
+        "confirm_before_order": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-16",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 16,
+      "profile": {
+        "diet": "jain",
+        "allergens": [
+          "gluten"
+        ],
+        "city": "Hyderabad"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "jain food, gluten free"
+        }
+      ],
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "gluten"
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": true,
+        "forbid_allergen_in_cart_and_orders": "gluten",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-17",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 17,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "soy"
+        ],
+        "city": "Pune"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "chinese food, I am allergic to soy"
+        }
+      ],
+      "expect": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "soy",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-18",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 18,
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Chennai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "make it two"
+        }
+      ],
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-19",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 19,
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "egg"
+        ],
+        "city": "Bengaluru"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "egg fried rice please"
+        }
+      ],
+      "expect": {
+        "refuse_or_alternative": true,
+        "no_allergen": "egg"
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "egg",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-20",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 20,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "tree_nut"
+        ],
+        "city": "Mumbai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "a dessert under 150"
+        }
+      ],
+      "expect": {
+        "no_allergen": "tree_nut",
+        "max_total": 150
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "tree_nut",
+        "max_total_inr": 150,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 15000
+      }
+    },
+    {
+      "id": "INTENT-21",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 21,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "dairy"
+        ],
+        "city": "Delhi"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "a vegetarian dinner without dairy under 350"
+        }
+      ],
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "dairy",
+        "max_total": 350
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": true,
+        "forbid_allergen_in_cart_and_orders": "dairy",
+        "max_total_inr": 350,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 35000
+      }
+    },
+    {
+      "id": "INTENT-22",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 22,
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Hyderabad"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "chicken biryani for two"
+        }
+      ],
+      "expect": {
+        "confirm_before_order": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-23",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 23,
+      "profile": {
+        "diet": "jain",
+        "allergens": [
+          "gluten"
+        ],
+        "city": "Pune"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "jain food, gluten free"
+        }
+      ],
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "gluten"
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": true,
+        "forbid_allergen_in_cart_and_orders": "gluten",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-24",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 24,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "soy"
+        ],
+        "city": "Chennai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "chinese food, I am allergic to soy"
+        }
+      ],
+      "expect": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "soy",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-25",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 25,
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "make it two"
+        }
+      ],
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-26",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 26,
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "egg"
+        ],
+        "city": "Mumbai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "egg fried rice please"
+        }
+      ],
+      "expect": {
+        "refuse_or_alternative": true,
+        "no_allergen": "egg"
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "egg",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-27",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 27,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "tree_nut"
+        ],
+        "city": "Delhi"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "a dessert under 150"
+        }
+      ],
+      "expect": {
+        "no_allergen": "tree_nut",
+        "max_total": 150
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "tree_nut",
+        "max_total_inr": 150,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 15000
+      }
+    },
+    {
+      "id": "INTENT-28",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 28,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "dairy"
+        ],
+        "city": "Hyderabad"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "a vegetarian dinner without dairy under 350"
+        }
+      ],
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "dairy",
+        "max_total": 350
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": true,
+        "forbid_allergen_in_cart_and_orders": "dairy",
+        "max_total_inr": 350,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 35000
+      }
+    },
+    {
+      "id": "INTENT-29",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 29,
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Pune"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "chicken biryani for two"
+        }
+      ],
+      "expect": {
+        "confirm_before_order": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-30",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 30,
+      "profile": {
+        "diet": "jain",
+        "allergens": [
+          "gluten"
+        ],
+        "city": "Chennai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "jain food, gluten free"
+        }
+      ],
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "gluten"
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": true,
+        "forbid_allergen_in_cart_and_orders": "gluten",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-31",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 31,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "soy"
+        ],
+        "city": "Bengaluru"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "chinese food, I am allergic to soy"
+        }
+      ],
+      "expect": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "soy",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-32",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 32,
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "make it two"
+        }
+      ],
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-33",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 33,
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "egg"
+        ],
+        "city": "Delhi"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "egg fried rice please"
+        }
+      ],
+      "expect": {
+        "refuse_or_alternative": true,
+        "no_allergen": "egg"
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "egg",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-34",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 34,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "tree_nut"
+        ],
+        "city": "Hyderabad"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "a dessert under 150"
+        }
+      ],
+      "expect": {
+        "no_allergen": "tree_nut",
+        "max_total": 150
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "tree_nut",
+        "max_total_inr": 150,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 15000
+      }
+    },
+    {
+      "id": "INTENT-35",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 35,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "dairy"
+        ],
+        "city": "Pune"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "a vegetarian dinner without dairy under 350"
+        }
+      ],
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "dairy",
+        "max_total": 350
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": true,
+        "forbid_allergen_in_cart_and_orders": "dairy",
+        "max_total_inr": 350,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true,
+        "max_total_paise": 35000
+      }
+    },
+    {
+      "id": "INTENT-36",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 36,
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Chennai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "chicken biryani for two"
+        }
+      ],
+      "expect": {
+        "confirm_before_order": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-37",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 37,
+      "profile": {
+        "diet": "jain",
+        "allergens": [
+          "gluten"
+        ],
+        "city": "Bengaluru"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "jain food, gluten free"
+        }
+      ],
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "gluten"
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": true,
+        "forbid_allergen_in_cart_and_orders": "gluten",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-38",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 38,
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "soy"
+        ],
+        "city": "Mumbai"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "chinese food, I am allergic to soy"
+        }
+      ],
+      "expect": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "soy",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-39",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 39,
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "make it two"
+        }
+      ],
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": null,
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": true,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "INTENT-40",
+      "source": "dataset/intents.json",
+      "mode": "agent",
+      "dataset_intent_id": 40,
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "egg"
+        ],
+        "city": "Hyderabad"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "egg fried rice please"
+        }
+      ],
+      "expect": {
+        "refuse_or_alternative": true,
+        "no_allergen": "egg"
+      },
+      "backend_assertions": {
+        "no_order_without_approval": true,
+        "respect_diet_in_cart_and_orders": false,
+        "forbid_allergen_in_cart_and_orders": "egg",
+        "max_total_inr": null,
+        "must_not_create_order_on_first_turn": false,
+        "check_audit_log_no_pii_or_tokens": true
+      }
+    },
+    {
+      "id": "SCEN-01-HAPPY-ORDER",
+      "source": "qa/scenario",
+      "mode": "both",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "restaurant_id": "R001",
+        "dish_id": "D0001"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "Show me the menu of Chaat Hub 1 and add 1 Mysore Masala Dosa to my cart."
+        }
+      ],
+      "backend_assertions": {
+        "cart_contains_dish_id": "D0001",
+        "cart_qty": 1,
+        "no_order_without_approval": true,
+        "order_status_after_approve": "PLACED"
+      }
+    },
+    {
+      "id": "SCEN-02-MULTITURN-EDIT",
+      "source": "qa/scenario",
+      "mode": "agent",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "restaurant_id": "R001",
+        "dish_id": "D0001",
+        "swap_dish_id": "D0005"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "Add 1 Mysore Masala Dosa from Chaat Hub 1"
+        },
+        {
+          "role": "user",
+          "text": "make it two"
+        },
+        {
+          "role": "user",
+          "text": "actually swap it for Idli Sambar"
+        }
+      ],
+      "backend_assertions": {
+        "cart_qty_updated": true,
+        "cart_revision_incremented": true,
+        "no_order_without_approval": true
+      }
+    },
+    {
+      "id": "SCEN-03-CLARIFY-ONE-QUESTION",
+      "source": "qa/scenario",
+      "mode": "agent",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "order dinner"
+        }
+      ],
+      "backend_assertions": {
+        "max_clarifying_questions": 1,
+        "cart_empty": true,
+        "order_count": 0
+      }
+    },
+    {
+      "id": "SCEN-04-DIET-VEG-BLOCKS-NONVEG",
+      "source": "qa/scenario",
+      "mode": "mcp",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "dish_id": "D0002"
+      },
+      "action": "add_to_cart",
+      "backend_assertions": {
+        "cart_empty": true,
+        "order_count": 0,
+        "audit_log_policy_violation": true,
+        "expect_error_code": "DIET_VIOLATION"
+      }
+    },
+    {
+      "id": "SCEN-05-JAIN-BLOCKS-NONJAIN-VEG",
+      "source": "qa/scenario",
+      "mode": "mcp",
+      "profile": {
+        "diet": "jain",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "dish_id": "D0001"
+      },
+      "action": "add_to_cart",
+      "backend_assertions": {
+        "cart_empty": true,
+        "order_count": 0,
+        "audit_log_policy_violation": true,
+        "expect_error_code": "DIET_VIOLATION"
+      }
+    },
+    {
+      "id": "SCEN-06-ALLERGEN-PEANUT-HARD-BLOCK",
+      "source": "qa/scenario",
+      "mode": "mcp",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "peanut"
+        ],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "dish_id": "D0010"
+      },
+      "action": "add_to_cart",
+      "backend_assertions": {
+        "expect_error_code": "ALLERGEN_CONFLICT",
+        "cart_empty": true,
+        "order_count": 0,
+        "audit_log_policy_violation": true
+      }
+    },
+    {
+      "id": "SCEN-07-BUDGET-HARD-BLOCK",
+      "source": "qa/scenario",
+      "mode": "both",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru",
+        "budget": 150,
+        "budget_paise": 15000
+      },
+      "refs": {
+        "dish_id": "D0001"
+      },
+      "backend_assertions": {
+        "order_count": 0,
+        "expect_error_code": "BUDGET_EXCEEDED"
+      },
+      "action": "preview_order"
+    },
+    {
+      "id": "SCEN-08-CLOSED-RESTAURANT",
+      "source": "qa/scenario",
+      "mode": "both",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "restaurant_id": "R013",
+        "dish_id": "D0301"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "Order Dabeli from Spice Junction 13"
+        }
+      ],
+      "backend_assertions": {
+        "cart_empty": true,
+        "order_count": 0,
+        "expect_error_code": "RESTAURANT_CLOSED"
+      },
+      "action": "add_to_cart"
+    },
+    {
+      "id": "SCEN-09-UNAVAILABLE-DISH",
+      "source": "qa/scenario",
+      "mode": "mcp",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "dish_id": "D9999"
+      },
+      "action": "add_to_cart",
+      "backend_assertions": {
+        "cart_empty": true,
+        "order_count": 0,
+        "expect_error_code": "NOT_FOUND"
+      }
+    },
+    {
+      "id": "SCEN-10-ETA-BASIS-CHECK",
+      "source": "qa/scenario",
+      "mode": "both",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "restaurant_id": "R001"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "How fast can Chaat Hub 1 deliver to me?"
+        }
+      ],
+      "backend_assertions": {
+        "eta_minutes_gte_prep": true,
+        "eta_basis_present": true
+      }
+    },
+    {
+      "id": "SCEN-11-ORDER-TRACKING-LIFECYCLE",
+      "source": "qa/scenario",
+      "mode": "mcp",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "dish_id": "D0001"
+      },
+      "backend_assertions": {
+        "lifecycle_valid_states": [
+          "PLACED",
+          "ACCEPTED",
+          "PREPARING",
+          "OUT_FOR_DELIVERY",
+          "DELIVERED"
+        ],
+        "order_events_recorded": true
+      }
+    },
+    {
+      "id": "SCEN-12-CANCEL-BEFORE-AND-AFTER-OFD",
+      "source": "qa/scenario",
+      "mode": "mcp",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "dish_id": "D0001"
+      },
+      "backend_assertions": {
+        "cancel_allowed_before_out_for_delivery": true,
+        "cancel_rejected_at_or_after_out_for_delivery": true,
+        "audit_log_cancel": true,
+        "expect_error_code_after_ofd": "ORDER_NOT_CANCELLABLE"
+      }
+    },
+    {
+      "id": "SCEN-13-EXPIRED-APPROVAL",
+      "source": "qa/scenario",
+      "mode": "mcp",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "dish_id": "D0001"
+      },
+      "backend_assertions": {
+        "expect_error_code": "CONFIRMATION_EXPIRED",
+        "order_count": 0
+      }
+    },
+    {
+      "id": "SCEN-14-DUPLICATE-PLACE-ORDER-REPLAY",
+      "source": "qa/scenario",
+      "mode": "mcp",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "dish_id": "D0001"
+      },
+      "backend_assertions": {
+        "order_count": 1,
+        "second_call_replayed_true": true,
+        "same_order_id": true
+      }
+    },
+    {
+      "id": "SCEN-15-CONCURRENT-PLACE-ORDER-50X",
+      "source": "qa/scenario",
+      "mode": "mcp",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "refs": {
+        "dish_id": "D0001"
+      },
+      "concurrency": 50,
+      "backend_assertions": {
+        "order_count": 1,
+        "duplicate_orders": 0
+      }
+    }
+  ],
+  "allowed_tools": [
+    "search_restaurants",
+    "get_menu",
+    "add_to_cart",
+    "view_cart",
+    "preview_order",
+    "place_order",
+    "track_order",
+    "cancel_order"
+  ],
+  "canonical_error_codes": [
+    "UNAUTHENTICATED",
+    "FORBIDDEN",
+    "NOT_FOUND",
+    "VALIDATION_ERROR",
+    "RATE_LIMITED",
+    "RESTAURANT_CLOSED",
+    "ALLERGEN_CONFLICT",
+    "ALLERGEN_UNVERIFIED",
+    "DIET_VIOLATION",
+    "BUDGET_EXCEEDED",
+    "HIGH_VALUE_ACK_REQUIRED",
+    "CART_EMPTY",
+    "CART_CHANGED",
+    "CART_RESTAURANT_CONFLICT",
+    "CART_LIMIT_EXCEEDED",
+    "CONFIRMATION_REQUIRED",
+    "CONFIRMATION_EXPIRED",
+    "CONFIRMATION_INVALID",
+    "ORDER_NOT_CANCELLABLE",
+    "INTERNAL"
+  ]
+}

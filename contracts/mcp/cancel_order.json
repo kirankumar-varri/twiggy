@@ -1,0 +1,152 @@
+{
+  "name": "cancel_order",
+  "description": "Cancel an order owned by the caller only if its status is before OUT_FOR_DELIVERY.",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false
+  },
+  "inputSchema": {
+    "type": "object",
+    "required": [
+      "order_id"
+    ],
+    "properties": {
+      "order_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": [
+      "order_id",
+      "status",
+      "cancellable",
+      "events"
+    ],
+    "properties": {
+      "order_id": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "CANCELLED"
+        ]
+      },
+      "cancellable": {
+        "type": "boolean"
+      },
+      "events": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "status",
+            "note",
+            "occurred_at"
+          ],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "PLACED",
+                "ACCEPTED",
+                "PREPARING",
+                "OUT_FOR_DELIVERY",
+                "DELIVERED",
+                "CANCELLED"
+              ]
+            },
+            "note": {
+              "type": "string"
+            },
+            "occurred_at": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "errorSchema": {
+    "type": "object",
+    "required": [
+      "code",
+      "message",
+      "suggestion",
+      "retryable"
+    ],
+    "properties": {
+      "code": {
+        "type": "string",
+        "enum": [
+          "UNAUTHENTICATED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "VALIDATION_ERROR",
+          "RATE_LIMITED",
+          "RESTAURANT_CLOSED",
+          "ALLERGEN_CONFLICT",
+          "ALLERGEN_UNVERIFIED",
+          "DIET_VIOLATION",
+          "BUDGET_EXCEEDED",
+          "HIGH_VALUE_ACK_REQUIRED",
+          "CART_EMPTY",
+          "CART_CHANGED",
+          "CART_RESTAURANT_CONFLICT",
+          "CART_LIMIT_EXCEEDED",
+          "CONFIRMATION_REQUIRED",
+          "CONFIRMATION_EXPIRED",
+          "CONFIRMATION_INVALID",
+          "ORDER_NOT_CANCELLABLE",
+          "INTERNAL"
+        ]
+      },
+      "message": {
+        "type": "string"
+      },
+      "suggestion": {
+        "type": "string"
+      },
+      "retryable": {
+        "type": "boolean"
+      }
+    }
+  },
+  "examples": {
+    "input": {
+      "order_id": "ord-123"
+    },
+    "output": {
+      "order_id": "ord-123",
+      "status": "CANCELLED",
+      "cancellable": false,
+      "events": [
+        {
+          "status": "CANCELLED",
+          "note": "Cancelled by user",
+          "occurred_at": "2026-12-21T15:27:00Z"
+        }
+      ]
+    },
+    "errors": [
+      {
+        "code": "ORDER_NOT_CANCELLABLE",
+        "message": "Order is already out for delivery or completed",
+        "suggestion": "Inform the user the order can no longer be cancelled.",
+        "retryable": false
+      },
+      {
+        "code": "NOT_FOUND",
+        "message": "Order not found",
+        "suggestion": "Verify the order_id belongs to this account.",
+        "retryable": false
+      }
+    ]
+  }
+}

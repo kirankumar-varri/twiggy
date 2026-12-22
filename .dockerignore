@@ -1,0 +1,13 @@
+.git
+.coord
+.env
+.env.*
+!.env.example
+data
+*.zip
+mobile
+node_modules
+bin
+*.exe
+*.out
+*.log

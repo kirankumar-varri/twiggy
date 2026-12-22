@@ -1,0 +1,274 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/kirankumar-varri/twiggy/graph/resolver"
+	"github.com/kirankumar-varri/twiggy/internal/agent"
+	"github.com/kirankumar-varri/twiggy/internal/approval"
+	"github.com/kirankumar-varri/twiggy/internal/auth"
+	"github.com/kirankumar-varri/twiggy/internal/commerce"
+	"github.com/kirankumar-varri/twiggy/internal/domain"
+	twiggygql "github.com/kirankumar-varri/twiggy/internal/graphql"
+	"github.com/kirankumar-varri/twiggy/internal/httpx"
+	"github.com/kirankumar-varri/twiggy/internal/mcp"
+	"github.com/kirankumar-varri/twiggy/internal/platform"
+)
+
+type serverDeps struct {
+	cfg       platform.Config
+	logger    *slog.Logger
+	store     *commerce.MemoryStore
+	authStore auth.Authenticator
+	api       resolver.CommerceAPI
+	approvals *approval.Service
+	engine    *commerce.Engine
+	sessions  agent.SessionStore
+	handler   http.Handler
+	dbBacked  bool
+	closeDB   func()
+}
+
+func buildServer(cfg platform.Config, logger *slog.Logger) *serverDeps {
+	deps, err := buildServerWithProviderE(cfg, logger, nil)
+	if err != nil {
+		logger.Error("server initialization failed", "error", err.Error())
+		os.Exit(1)
+	}
+	return deps
+}
+
+func buildServerWithProvider(cfg platform.Config, logger *slog.Logger, provider agent.Provider) *serverDeps {
+	deps, err := buildServerWithProviderE(cfg, logger, provider)
+	if err != nil {
+		logger.Error("server initialization failed", "error", err.Error())
+		os.Exit(1)
+	}
+	return deps
+}
+
+func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider agent.Provider) (*serverDeps, error) {
+	sessions := agent.SessionStore(agent.NewMemorySessionStore())
+
+	if provider == nil && os.Getenv("GEMINI_API_KEY") != "" && os.Getenv("GEMINI_MODEL") != "" {
+		if gp, err := agent.NewGeminiProviderFromEnv(); err == nil {
+			provider = gp
+		} else {
+			logger.Warn("gemini provider init failed", "error", err.Error())
+		}
+	}
+
+	ipLimiter := httpx.NewRateLimiter(cfg.RateLimitPerMin, time.Minute)
+	evalLimiter := httpx.NewRateLimiter(cfg.EvalRateLimitPerMin, time.Minute)
+	googleAuthLimiter := httpx.NewRateLimiter(20, time.Minute)
+	googleVerifier := auth.NewGoogleIDTokenVerifier(cfg.GoogleClientIDs)
+	evalCfg := auth.EvalTokenConfig{
+		Enabled:        cfg.EvalEnabled,
+		MaxActiveUsers: cfg.EvalMaxActiveUsers,
+		TokenTTL:       cfg.EvalTokenTTL,
+		AllowIP:        func(ip string) bool { return evalLimiter.Allow("eval:" + ip) },
+	}
+
+	var (
+		memStore    *commerce.MemoryStore
+		memApprovs  *approval.Service
+		memEngine   *commerce.Engine
+		authBackend auth.Authenticator
+		extAuth     auth.ExternalAuthStore
+		commerceAPI resolver.CommerceAPI
+		gqlAuth     resolver.AuthAPI
+		evalHandler http.HandlerFunc
+		readyFn     func() bool
+		dbPing      func(context.Context) error
+		closeDB     func()
+		dbBacked    bool
+	)
+
+	if strings.TrimSpace(cfg.DatabaseURL) != "" {
+		pool, dbErr := platform.OpenDB(context.Background(), cfg.DatabaseURL)
+		if dbErr != nil {
+			return nil, dbErr
+		}
+		pgAuth := auth.NewPostgresStore(pool, auth.NewPasswordHasher())
+		pgApprovals := approval.NewPostgresService(pool)
+		pgStore := commerce.NewPostgresStore(pool, pgApprovals, cfg.SimSpeed)
+
+		authBackend = pgAuth
+		extAuth = pgAuth
+		commerceAPI = pgStore
+		gqlAuth = resolver.PostgresAuthAdapter{Store: pgAuth}
+		evalHandler = auth.EvalTokenHandlerPG(pgAuth, evalCfg)
+		sessions = agent.NewPostgresSessionStore(pool)
+		dbPing = pool.Ping
+		closeDB = pool.Close
+		dbBacked = true
+		readyFn = func() bool {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := pool.Ping(ctx); err != nil {
+				return false
+			}
+			n, err := pgStore.RestaurantCount(ctx)
+			return err == nil && n > 0
+		}
+		logger.Info("storage mode initialized", "backend", "postgres")
+	} else {
+		memStore = commerce.NewMemoryStore()
+		memAuth := auth.NewMemoryStore(auth.NewPasswordHasher(), memStore)
+		memAuth.SetUserCreatedHook(func(u domain.User) {
+			memStore.UpsertUser(u)
+		})
+		memApprovs = approval.NewService(memStore)
+		memEngine = commerce.NewEngine(memStore, memApprovs, cfg.SimSpeed)
+
+		// Load dataset opportunistically when present on disk (non-fatal for empty test runs).
+		ready, rCount, dCount, err := loadDatasetIfPresent(cfg.DataDir, memStore)
+		if err != nil {
+			logger.Warn("dataset preload failed", "error", err.Error())
+		} else if ready {
+			logger.Info("dataset preloaded", "restaurants", rCount, "dishes", dCount)
+		}
+
+		authBackend = memAuth
+		extAuth = memAuth
+		commerceAPI = memEngine
+		gqlAuth = resolver.MemoryAuthAdapter{Store: memAuth}
+		evalHandler = auth.EvalTokenHandler(memAuth, evalCfg)
+		readyFn = func() bool { return ready }
+		logger.Info("storage mode initialized", "backend", "memory")
+	}
+
+	mcpAdapter := mcpCommerceAdapter{api: commerceAPI}
+	mcpHandler := mcp.NewServer(
+		mcpAdapter,
+		mcp.WithAuthenticator(mcpAuthAdapter{auth: authBackend}),
+		mcp.WithResourceReader(mcpAdapter),
+		mcp.WithAllowedHosts(cfg.AllowedHosts),
+		mcp.WithAllowedOrigins(cfg.AllowedOrigins),
+		mcp.WithLogger(logger),
+		mcp.WithMaxBodyBytes(cfg.MaxBodyBytes),
+	)
+
+	deps := &serverDeps{
+		cfg:       cfg,
+		logger:    logger,
+		store:     memStore,
+		authStore: authBackend,
+		api:       commerceAPI,
+		approvals: memApprovs,
+		engine:    memEngine,
+		sessions:  sessions,
+		dbBacked:  dbBacked,
+		closeDB:   closeDB,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", healthzHandler(dbPing))
+	mux.HandleFunc("/readyz", httpx.Readyz(readyFn))
+	mux.HandleFunc("/api/eval/token", evalHandler)
+	mux.HandleFunc("/api/auth/google", auth.GoogleAuthHandler(extAuth, googleVerifier, func(ip string) bool {
+		return googleAuthLimiter.Allow("gauth:" + ip)
+	}))
+	mux.Handle("/mcp", mcpHandler)
+	mux.Handle("/graphql", resolver.NewExecutableHandler(
+		commerceAPI,
+		gqlAuth,
+		authBackend,
+		twiggygql.DefaultGuardConfig(),
+	))
+	mux.Handle("/agent/stream", httpx.Chain(
+		newAgentStreamHandler(deps, provider, sessions, cfg.AllowedHosts, cfg.AllowedOrigins),
+		httpx.OriginHostGuard(cfg.AllowedHosts, cfg.AllowedOrigins),
+	))
+
+	// Protected identity check route.
+	protected := httpx.Chain(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.PrincipalFromContext(r.Context())
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"status":  "mounted",
+				"user_id": p.UserID,
+				"path":    strings.TrimSpace(r.URL.Path),
+			})
+		}),
+		httpx.OriginHostGuard(cfg.AllowedHosts, cfg.AllowedOrigins),
+		auth.BearerMiddleware(authBackend),
+	)
+	mux.Handle("/api/me", protected)
+
+	handler := httpx.Chain(
+		mux,
+		httpx.RequestID,
+		httpx.Recover(logger),
+		httpx.SecurityHeaders,
+		httpx.CORS(cfg.AllowedOrigins),
+		httpx.BodyLimit(cfg.MaxBodyBytes),
+		ipLimiter.Middleware,
+	)
+
+	deps.handler = handler
+	return deps, nil
+}
+
+func healthzHandler(ping func(context.Context) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if ping == nil {
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "db": "memory"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := ping(ctx); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "degraded", "db": "error"})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "db": "ok"})
+	}
+}
+
+func main() {
+	cfg := platform.LoadConfig()
+	logger := platform.NewLogger(os.Stdout, slog.LevelInfo)
+	deps := buildServer(cfg, logger)
+	if deps.closeDB != nil {
+		defer deps.closeDB()
+	}
+
+	srv := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           deps.handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      0, // SSE streams (/agent/stream) require no fixed server write deadline; per-turn context bounds execution.
+		IdleTimeout:       60 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		logger.Info("twiggyd listening", "addr", srv.Addr, "eval_enabled", cfg.EvalEnabled)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Error("server error", "error", err.Error())
+			os.Exit(1)
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdownCtx)
+}
