@@ -5,10 +5,14 @@ Quick-start guide for connecting any Streamable HTTP MCP client to the live Twig
 - **MCP Endpoint:** `https://twiggy-genie-f6t4.onrender.com/mcp`
 - **Base URL:** `https://twiggy-genie-f6t4.onrender.com`
 - **Transport:** Stateless Streamable HTTP (`POST` only; returns `application/json`). `GET` and `DELETE` return `405 Method Not Allowed` with `Allow: POST`.
-- **Auth:** Bearer token (`Authorization: Bearer <token>`). Tokens are stored server-side as SHA-256 hashes only; unauthenticated calls return `401 Unauthorized` with `WWW-Authenticate: Bearer realm="twiggy-mcp"`.
-- **Host/Origin security:** Strict allowlist enforced on `/mcp`. Disallowed browser `Origin` or `Host` headers return `403 Forbidden`. Do not send spoofed browser origins or wildcards.
+- **Auth:** Bearer token (`Authorization: Bearer <token>`) for CLI/IDE/eval clients (`twg_evl_`, `twg_pat_`, `twg_ses_`), plus optional **OAuth 2.1 (WorkOS AuthKit)** exclusively on `/mcp` when `MCP_OAUTH_ISSUER` and `MCP_OAUTH_RESOURCE_URL` are configured. Tokens are stored server-side as SHA-256 hashes only; unauthenticated calls return `401 Unauthorized` with `WWW-Authenticate: Bearer realm="twiggy-mcp"` (plus `resource_metadata="..."` when OAuth is enabled).
+- **Host/Origin security:** Strict exact-match allowlist enforced on `/mcp` (no wildcards). When OAuth is enabled, exact `https://chatgpt.com` and `https://claude.ai` origins are allowed on `/mcp` only (not on `/api/me`, `/agent/stream`, or `/graphql` CORS). Disallowed `Origin` or `Host` headers return `403 Forbidden`.
+- **OAuth discovery endpoints (when `MCP_OAUTH_ISSUER` is configured):**
+  - `GET https://twiggy-genie-f6t4.onrender.com/.well-known/oauth-protected-resource`
+  - `GET https://twiggy-genie-f6t4.onrender.com/.well-known/oauth-protected-resource/mcp`
+  - Advertises `scopes_supported: ["openid", "profile", "email", "offline_access"]` and `bearer_methods_supported: ["header"]`.
 
-> **Never commit tokens** into config files, scripts, docs, or git history. Always pass them via environment variables.
+> **Never commit tokens** into config files, scripts, docs, or git history. Always pass them via environment variables or masked secret prompts.
 
 ---
 
@@ -68,6 +72,14 @@ export TWIGGY_MCP_TOKEN="<paste-token-here>"
 
 Sign in to the Twiggy Genie mobile app → **Settings → Connect an AI assistant → Create Personal Access Token**. The secret (`twg_pat_...`) is shown once and can be revoked anytime from the same screen.
 
+### Option C: OAuth 2.1 (WorkOS AuthKit — browser/hosted connectors)
+
+When `MCP_OAUTH_ISSUER` and `MCP_OAUTH_RESOURCE_URL` are configured on the server, OAuth-capable clients (such as ChatGPT and Claude custom connectors) automatically discover `/.well-known/oauth-protected-resource/mcp` from the `401` `WWW-Authenticate` challenge and sign in through the configured AuthKit issuer.
+
+- WorkOS AuthKit JWTs are accepted **only** on `/mcp` (rejected with `401` on `/graphql`, `/api/me`, and `/agent/stream`).
+- Profile rules (`diet`, `allergens`, `budget`, `approval_mode`) are always loaded from the Twiggy database — never trusted from JWT claims.
+- New real users (including OAuth users who have not yet saved allergens in the app) start with `allergen_profile_completed = false` (`approval_mode = explicit_app`) and can browse menus, but must explicitly save their allergens (including `"No known allergies"` = `[]`) before adding to cart, previewing, or ordering. Eval tokens (`POST /api/eval/token`) are unaffected even when `"allergens"` is omitted.
+
 ---
 
 ## 3. Required HTTP Headers
@@ -86,40 +98,44 @@ Do **not** include an arbitrary browser `Origin` header from CLI or server-to-se
 
 ---
 
-## 4. Copy-Paste Client Configs
+## 4. Client Setup Guides
 
-### Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`)
+| Client | Transport / Auth | Config Location |
+| --- | --- | --- |
+| **Claude Code** | Streamable HTTP + Bearer | `claude mcp add` / `.mcp.json` |
+| **Claude Desktop / claude.ai** | Custom Connector (OAuth) or `mcp-remote` (Bearer) | Settings → Connectors / `claude_desktop_config.json` |
+| **ChatGPT** | Custom MCP Connector (OAuth 2.1) | Settings → Apps & Connectors |
+| **OpenAI Codex CLI** | Streamable HTTP + Bearer env var | `codex mcp add` / `~/.codex/config.toml` |
+| **Cursor** | Streamable HTTP + Bearer | `~/.cursor/mcp.json` or `.cursor/mcp.json` |
+| **Gemini CLI** | Streamable HTTP + Bearer | `gemini mcp add` / `~/.gemini/settings.json` |
+| **VS Code / GitHub Copilot** | Streamable HTTP + masked input prompt | `.vscode/mcp.json` |
+| **Antigravity** | Streamable HTTP + Bearer | `~/.gemini/config/mcp_config.json` |
+| **MCP Inspector** | Streamable HTTP + Bearer / OAuth | CLI (`npx @modelcontextprotocol/inspector`) |
+| **Raw HTTP / `curl`** | Streamable HTTP + Bearer | Shell |
 
-```json
-{
-  "mcpServers": {
-    "twiggy-genie": {
-      "url": "https://twiggy-genie-f6t4.onrender.com/mcp",
-      "headers": {
-        "Authorization": "Bearer ${env:TWIGGY_MCP_TOKEN}"
-      }
-    }
-  }
-}
+*(Replace `https://twiggy-genie-f6t4.onrender.com/mcp` with `http://localhost:8080/mcp` for local development.)*
+
+### Claude Code
+
+CLI (export `TWIGGY_MCP_TOKEN` first):
+
+```bash
+claude mcp add --transport http twiggy-genie \
+  https://twiggy-genie-f6t4.onrender.com/mcp \
+  --header "Authorization: Bearer ${TWIGGY_MCP_TOKEN}"
 ```
 
-### Generic HTTP MCP Client
+Verify registration:
 
-```json
-{
-  "mcpServers": {
-    "twiggy-genie": {
-      "type": "http",
-      "url": "https://twiggy-genie-f6t4.onrender.com/mcp",
-      "headers": {
-        "Authorization": "Bearer <TWIGGY_MCP_TOKEN>"
-      }
-    }
-  }
-}
+```bash
+claude mcp list
 ```
 
-### Claude Desktop (`claude_desktop_config.json` via `mcp-remote`)
+### Claude Desktop & claude.ai
+
+- **Option A — Remote Custom Connector (OAuth 2.1):**
+  Open **Settings → Connectors** (or **Customize → Connectors**) → **Add Custom Connector** → enter `https://twiggy-genie-f6t4.onrender.com/mcp` and complete sign-in. Exact origin `https://claude.ai` is permitted on `/mcp` when OAuth is enabled.
+- **Option B — `mcp-remote` Bridge (Bearer token in `claude_desktop_config.json`):**
 
 ```json
 {
@@ -141,9 +157,148 @@ Do **not** include an arbitrary browser `Origin` header from CLI or server-to-se
 }
 ```
 
-### MCP Inspector (CLI)
+### ChatGPT (Custom MCP Connector via OAuth 2.1)
+
+1. Open ChatGPT **Settings → Apps & Connectors** (or **Connectors**) → **Add custom connector**.
+2. Enter the MCP URL: `https://twiggy-genie-f6t4.onrender.com/mcp`.
+3. Select **OAuth** authentication. ChatGPT reads `/.well-known/oauth-protected-resource/mcp` (exact origin `https://chatgpt.com` is permitted on `/mcp` when OAuth is enabled), discovers the configured WorkOS AuthKit authorization server (`client_id_metadata_document_supported: true` / `registration_endpoint`), and completes PKCE `S256` sign-in with scopes `openid profile email offline_access`.
+4. After connecting, verify all **8 tools** appear. New OAuth users default to `explicit_app` approval mode and `allergen_profile_completed = false`, so complete your allergen profile in the mobile app before adding items to cart, and tap **Approve** in the app before `place_order` succeeds.
+
+### OpenAI Codex CLI
+
+CLI (reads the token from the env var at runtime — never written to config):
 
 ```bash
+export TWIGGY_MCP_TOKEN="<paste-token-here>"
+codex mcp add twiggy-genie \
+  --url "https://twiggy-genie-f6t4.onrender.com/mcp" \
+  --bearer-token-env-var "TWIGGY_MCP_TOKEN"
+```
+
+Or add to `~/.codex/config.toml` (global) or `.codex/config.toml` (project):
+
+```toml
+[mcp_servers.twiggy-genie]
+url = "https://twiggy-genie-f6t4.onrender.com/mcp"
+bearer_token_env_var = "TWIGGY_MCP_TOKEN"
+```
+
+### Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`)
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "url": "https://twiggy-genie-f6t4.onrender.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${env:TWIGGY_MCP_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Ensure `TWIGGY_MCP_TOKEN` is exported in the environment that launches Cursor.
+
+### Gemini CLI
+
+CLI (use `--scope user` for global, or omit for project-local `.gemini/settings.json`):
+
+```bash
+gemini mcp add --transport http \
+  --header "Authorization: Bearer ${TWIGGY_MCP_TOKEN}" \
+  --scope user \
+  twiggy-genie \
+  https://twiggy-genie-f6t4.onrender.com/mcp
+```
+
+Or add to `~/.gemini/settings.json` (global) / `.gemini/settings.json` (project):
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "httpUrl": "https://twiggy-genie-f6t4.onrender.com/mcp",
+      "headers": {
+        "Authorization": "Bearer <set-locally-do-not-commit>"
+      },
+      "timeout": 60000
+    }
+  }
+}
+```
+
+Restart Gemini CLI and run `/mcp` to confirm `twiggy-genie` is connected with 8 tools. *(Setting a `60000` ms timeout prevents false failures on cold starts.)*
+
+### VS Code / GitHub Copilot (`.vscode/mcp.json`)
+
+Uses `"servers"` (not `"mcpServers"`) and a masked password prompt so tokens are never saved in the workspace file:
+
+```json
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "twiggy-mcp-token",
+      "description": "Twiggy Genie MCP Bearer Token (twg_evl_ or twg_pat_)",
+      "password": true
+    }
+  ],
+  "servers": {
+    "twiggy-genie": {
+      "type": "http",
+      "url": "https://twiggy-genie-f6t4.onrender.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:twiggy-mcp-token}"
+      }
+    }
+  }
+}
+```
+
+### Antigravity (`~/.gemini/config/mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "url": "https://twiggy-genie-f6t4.onrender.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${TWIGGY_MCP_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Reload MCP servers under **Additional Options (...) → MCP Servers** after saving. *(For OAuth instead of a static bearer token, omit `"headers"` when OAuth is enabled on the server.)*
+
+### Generic HTTP MCP Client
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "type": "http",
+      "url": "https://twiggy-genie-f6t4.onrender.com/mcp",
+      "headers": {
+        "Authorization": "Bearer <TWIGGY_MCP_TOKEN>"
+      }
+    }
+  }
+}
+```
+
+### MCP Inspector (UI & CLI)
+
+```bash
+# Interactive web UI
+npx @modelcontextprotocol/inspector \
+  --server-url https://twiggy-genie-f6t4.onrender.com/mcp \
+  --transport http \
+  --header "Authorization: Bearer ${TWIGGY_MCP_TOKEN}"
+
+# Non-interactive CLI listing
 npx @modelcontextprotocol/inspector --cli \
   --server-url https://twiggy-genie-f6t4.onrender.com/mcp \
   --transport http \
@@ -229,7 +384,9 @@ All calls go to `POST https://twiggy-genie-f6t4.onrender.com/mcp` with the heade
 | --- | --- | --- |
 | **DNS resolution error** (`ENOTFOUND`, `getaddrinfo failed`, `Could not resolve host`) | Client runs in a network/DNS-isolated sandbox, used a placeholder hostname (`<host>`, `<your-service>.onrender.com`), pasted `https://` or `/mcp` into a host-only field, or hit an IPv6/DNS64 quirk. | Verify exact hostname `twiggy-genie-f6t4.onrender.com` with no scheme/path. Test `nslookup twiggy-genie-f6t4.onrender.com 1.1.1.1` and `curl -4 https://twiggy-genie-f6t4.onrender.com/healthz`. Ensure outbound HTTPS/DNS is allowed in your client environment. |
 | **`401 Unauthorized`** (`WWW-Authenticate: Bearer realm="twiggy-mcp"`) | Missing `Authorization` header, missing `Bearer ` prefix, expired eval token (30-min TTL), or revoked PAT. | Re-issue a token from `POST /api/eval/token` or create a fresh PAT in the app. Verify header is `Authorization: Bearer <token>`. |
-| **`403 Forbidden`** | Disallowed `Origin` or `Host` header (or edge block on malformed/oversized request). | Remove browser `Origin` headers from CLI/server clients. Do not spoof `Host`; always connect to `https://twiggy-genie-f6t4.onrender.com/mcp`. |
+| **`403 Forbidden`** (`forbidden_origin` / `host not allowed`) | Disallowed `Origin` or `Host` header. | Remove browser `Origin` headers from CLI/server clients. For hosted OAuth connectors, confirm `MCP_OAUTH_ISSUER` is enabled (which permits exact `https://chatgpt.com` and `https://claude.ai` on `/mcp`) or add the exact origin to `ALLOWED_ORIGINS`. Never use wildcards or spoof `Host`. |
+| **OAuth `invalid_scope` or missing DCR/CIMD** | Authorization server metadata does not match `/.well-known/oauth-protected-resource/mcp`, or CIMD/DCR is disabled (or cached by Cloudflare for up to 300s). | Confirm `/.well-known/oauth-protected-resource/mcp` advertises `openid profile email offline_access` and that the AuthKit issuer exposes `client_id_metadata_document_supported: true` and/or `registration_endpoint`. |
+| **`ALLERGEN_UNVERIFIED` on `add_to_cart` / `preview_order` / `place_order`** | Dish allergen data is unknown, or the real/OAuth user has not yet saved an allergen profile (`allergen_profile_completed = false`). | Complete the allergen profile in the mobile app (including `"No known allergies"` if none). For unknown-allergen dishes, pick a verified safe dish instead. |
 | **`405 Method Not Allowed`** | Client sent `GET /mcp` or `DELETE /mcp` (for example, legacy SSE transport). | Switch client transport to **Streamable HTTP** (`POST /mcp`). |
 | **`406 Not Acceptable`** | Missing `Accept: application/json, text/event-stream` header on raw HTTP call. | Add `Accept: application/json, text/event-stream` and `Content-Type: application/json`. |
 | **`429 Too Many Requests`** | Exceeded per-IP eval-token limit (`60/min`) or per-token MCP rate limit. | Back off and retry with jitter; reuse one token per session rather than minting per request. |

@@ -57,14 +57,27 @@ curl -fsS -X POST https://twiggy-genie-f6t4.onrender.com/api/eval/token \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","approval_mode":"explicit_app"}'
 ```
 
-## Connect MCP Clients (Inspector, Claude Desktop, Cursor)
+## Connect MCP Clients (Claude, ChatGPT, Codex, Cursor, Gemini CLI, VS Code, Antigravity, Inspector)
 
-See [docs/MCP_CONNECT.md](docs/MCP_CONNECT.md) for the live copy-paste quick-start and troubleshooting guide, or [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) for local and in-process Go SDK setup. *(Interactive OAuth 2.1 for browser-based custom connectors is deferred as future work — see [docs/OAUTH_FUTURE_WORK.md](docs/OAUTH_FUTURE_WORK.md).)*
+See [docs/MCP_CONNECT.md](docs/MCP_CONNECT.md) for copy-paste configs covering **Claude Code**, **Claude Desktop / claude.ai**, **ChatGPT (OAuth 2.1)**, **OpenAI Codex CLI**, **Cursor**, **Gemini CLI**, **VS Code / GitHub Copilot**, **Antigravity**, **MCP Inspector**, and bare `curl`, plus troubleshooting (`DNS`, `401`, `403`, `405`, `invalid_scope`, `ALLERGEN_UNVERIFIED`, cold starts). See [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) for local and in-process Go SDK setup.
 
 > **Approval warning:** Keep the default `explicit_app` mode for normal use — enabling `PREVIEW_ID_ONLY` lets an external MCP client holding your token place orders `<= ₹2,000` using a valid `preview_order` confirmation ID without a second in-app tap.
 
-- **MCP Inspector**: connect via Streamable HTTP to `https://twiggy-genie-f6t4.onrender.com/mcp` with header `Authorization: Bearer <token>`.
-- **Cursor / remote HTTP MCP config**:
+Quick examples (never commit tokens):
+
+- **Claude Code:**
+  ```bash
+  claude mcp add --transport http twiggy-genie https://twiggy-genie-f6t4.onrender.com/mcp --header "Authorization: Bearer ${TWIGGY_MCP_TOKEN}"
+  ```
+- **OpenAI Codex CLI:**
+  ```bash
+  codex mcp add twiggy-genie --url "https://twiggy-genie-f6t4.onrender.com/mcp" --bearer-token-env-var "TWIGGY_MCP_TOKEN"
+  ```
+- **Gemini CLI:**
+  ```bash
+  gemini mcp add --transport http --header "Authorization: Bearer ${TWIGGY_MCP_TOKEN}" --scope user twiggy-genie https://twiggy-genie-f6t4.onrender.com/mcp
+  ```
+- **Cursor / remote HTTP MCP config:**
   ```json
   {
     "mcpServers": {
@@ -78,26 +91,7 @@ See [docs/MCP_CONNECT.md](docs/MCP_CONNECT.md) for the live copy-paste quick-sta
     }
   }
   ```
-- **Claude Desktop** (via `mcp-remote` bridge when using bearer headers):
-  ```json
-  {
-    "mcpServers": {
-      "twiggy-genie": {
-        "command": "npx",
-        "args": [
-          "-y",
-          "mcp-remote",
-          "https://twiggy-genie-f6t4.onrender.com/mcp",
-          "--header",
-          "Authorization: Bearer ${TWIGGY_MCP_TOKEN}"
-        ],
-        "env": {
-          "TWIGGY_MCP_TOKEN": "<set-locally-do-not-commit>"
-        }
-      }
-    }
-  }
-  ```
+- **ChatGPT / Claude custom connector (OAuth 2.1):** enter `https://twiggy-genie-f6t4.onrender.com/mcp` and choose OAuth (requires `MCP_OAUTH_ISSUER` and `MCP_OAUTH_RESOURCE_URL` enabled on the server; see [docs/MCP_CONNECT.md](docs/MCP_CONNECT.md#chatgpt-custom-mcp-connector-via-oauth-21)).
 
 ## Tests & Validation
 
