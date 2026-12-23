@@ -152,11 +152,27 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 
 	mcpAdapter := mcpCommerceAdapter{api: commerceAPI}
 	workOSVerifier := auth.NewWorkOSJWTVerifier(cfg.MCPOAuthIssuer, cfg.MCPOAuthResourceURL)
+	mcpAllowedOrigins := append([]string(nil), cfg.AllowedOrigins...)
+	if workOSVerifier.Enabled() {
+		// Exact-match origins for hosted MCP connectors only (never wildcard; never widens /api/me or /agent/stream).
+		for _, connectorOrigin := range []string{"https://chatgpt.com", "https://claude.ai"} {
+			exists := false
+			for _, o := range mcpAllowedOrigins {
+				if strings.EqualFold(strings.TrimSpace(o), connectorOrigin) {
+					exists = true
+					break
+				}
+			}
+			if !exists {
+				mcpAllowedOrigins = append(mcpAllowedOrigins, connectorOrigin)
+			}
+		}
+	}
 	mcpAuth := auth.Authenticator(authBackend)
 	mcpOpts := []mcp.Option{
 		mcp.WithResourceReader(mcpAdapter),
 		mcp.WithAllowedHosts(cfg.AllowedHosts),
-		mcp.WithAllowedOrigins(cfg.AllowedOrigins),
+		mcp.WithAllowedOrigins(mcpAllowedOrigins),
 		mcp.WithLogger(logger),
 		mcp.WithMaxBodyBytes(cfg.MaxBodyBytes),
 	}
@@ -184,7 +200,10 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 		closeDB:        closeDB,
 	}
 
-	metadataHandler := auth.ProtectedResourceMetadataHandler(cfg.MCPOAuthIssuer, cfg.MCPOAuthResourceURL, auth.DefaultUserScopes)
+	// Advertise OAuth scopes matching WorkOS AuthKit's authorization-server metadata
+	// (including offline_access for refresh tokens). Internal app/PAT scopes stay on auth.DefaultUserScopes.
+	oauthScopes := []string{"openid", "profile", "email", "offline_access"}
+	metadataHandler := auth.ProtectedResourceMetadataHandler(cfg.MCPOAuthIssuer, cfg.MCPOAuthResourceURL, oauthScopes)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", healthzHandler(dbPing))

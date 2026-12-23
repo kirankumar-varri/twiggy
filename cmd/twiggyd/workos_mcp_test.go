@@ -217,9 +217,54 @@ func TestWorkOSDiscoveryAndHeaderToggle(t *testing.T) {
 			if len(meta.AuthorizationServers) != 1 || meta.AuthorizationServers[0] != cfg.MCPOAuthIssuer {
 				t.Fatalf("GET %s: authorization_servers=%v", p, meta.AuthorizationServers)
 			}
-			if len(meta.ScopesSupported) == 0 || len(meta.BearerMethodsSupported) != 1 || meta.BearerMethodsSupported[0] != "header" {
+			wantScopes := []string{"openid", "profile", "email", "offline_access"}
+			if strings.Join(meta.ScopesSupported, ",") != strings.Join(wantScopes, ",") {
+				t.Fatalf("GET %s: scopes_supported=%v want %v", p, meta.ScopesSupported, wantScopes)
+			}
+			if len(meta.BearerMethodsSupported) != 1 || meta.BearerMethodsSupported[0] != "header" {
 				t.Fatalf("GET %s: unexpected metadata %+v", p, meta)
 			}
+		}
+
+		// Exact-match connector origins are permitted on /mcp when OAuth is enabled.
+		for _, allowedOrigin := range []string{"https://chatgpt.com", "https://claude.ai"} {
+			req, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", allowedOrigin)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("POST /mcp origin %s: %v", allowedOrigin, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("POST /mcp origin %s: expected 401 (origin allowed, auth required), got %d", allowedOrigin, resp.StatusCode)
+			}
+		}
+		// Lookalike and arbitrary origins remain forbidden on /mcp.
+		for _, blockedOrigin := range []string{"https://chatgpt.com.evil.example", "https://evil.example"} {
+			req, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", blockedOrigin)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("POST /mcp origin %s: %v", blockedOrigin, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("POST /mcp origin %s: expected 403, got %d", blockedOrigin, resp.StatusCode)
+			}
+		}
+		// Non-MCP endpoints (/agent/stream) must NOT accept third-party connector origins.
+		reqAgent, _ := http.NewRequest(http.MethodPost, srv.URL+"/agent/stream", strings.NewReader(`{}`))
+		reqAgent.Header.Set("Content-Type", "application/json")
+		reqAgent.Header.Set("Origin", "https://chatgpt.com")
+		respAgent, err := http.DefaultClient.Do(reqAgent)
+		if err != nil {
+			t.Fatalf("POST /agent/stream origin check: %v", err)
+		}
+		_ = respAgent.Body.Close()
+		if respAgent.StatusCode != http.StatusForbidden {
+			t.Fatalf("POST /agent/stream origin https://chatgpt.com: expected 403, got %d", respAgent.StatusCode)
 		}
 
 		code, _, _, wwwAuth := callMCP(t, srv.URL, "", "", "view_cart", map[string]any{})
