@@ -24,6 +24,9 @@ type Config struct {
 	GoogleClientIDs     []string
 	MCPOAuthIssuer      string
 	MCPOAuthResourceURL string
+	WorkOSAPIKey        string
+	WorkOSClientID      string
+	WorkOSRedirectURI   string
 	DataDir             string
 }
 
@@ -45,6 +48,9 @@ func LoadConfig() Config {
 		GoogleClientIDs:     envCSV("GOOGLE_CLIENT_IDS", nil),
 		MCPOAuthIssuer:      envOr("MCP_OAUTH_ISSUER", ""),
 		MCPOAuthResourceURL: envOr("MCP_OAUTH_RESOURCE_URL", ""),
+		WorkOSAPIKey:        envOr("WORKOS_API_KEY", ""),
+		WorkOSClientID:      envOr("WORKOS_CLIENT_ID", ""),
+		WorkOSRedirectURI:   envOr("WORKOS_REDIRECT_URI", ""),
 		DataDir:             envOr("DATA_DIR", "data/twiggy_genie_v1"),
 	}
 }

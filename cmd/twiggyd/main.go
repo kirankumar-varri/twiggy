@@ -193,6 +193,27 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 	mux.HandleFunc("/api/auth/google", auth.GoogleAuthHandler(extAuth, googleVerifier, func(ip string) bool {
 		return googleAuthLimiter.Allow("gauth:" + ip)
 	}))
+	// WorkOS AuthKit hosted sign-in. /auth/login is the public Initiate login URI;
+	// the callback is mounted at the path of WORKOS_REDIRECT_URI (default /auth/callback).
+	authKit := auth.NewAuthKitHandlers(auth.AuthKitConfig{
+		APIKey:      cfg.WorkOSAPIKey,
+		ClientID:    cfg.WorkOSClientID,
+		RedirectURI: cfg.WorkOSRedirectURI,
+	}, extAuth, func(ip string) bool {
+		return googleAuthLimiter.Allow("authkit:" + ip)
+	})
+	authKitCallbackPath := authKit.CallbackPath()
+	switch authKitCallbackPath {
+	case "/auth/login", "/auth/logout":
+		logger.Warn("WORKOS_REDIRECT_URI path collides with an AuthKit route; using /auth/callback", "path", authKitCallbackPath)
+		authKitCallbackPath = "/auth/callback"
+	}
+	if authKitCallbackPath == "" || authKitCallbackPath == "/" {
+		authKitCallbackPath = "/auth/callback"
+	}
+	mux.HandleFunc("/auth/login", authKit.Login)
+	mux.HandleFunc(authKitCallbackPath, authKit.Callback)
+	mux.HandleFunc("/auth/logout", authKit.Logout)
 	mux.HandleFunc("/.well-known/oauth-protected-resource", metadataHandler)
 	mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", metadataHandler)
 	mux.Handle("/mcp", mcpHandler)

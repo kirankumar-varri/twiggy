@@ -347,6 +347,12 @@ func parseCacheMaxAge(header string) time.Duration {
 	return defaultJWKSCache
 }
 
+// isSessionExternalProvider reports whether provider may mint Twiggy sessions via SignInExternal.
+// Callers must only pass identities whose email the provider has verified.
+func isSessionExternalProvider(provider string) bool {
+	return provider == "google" || provider == "workos"
+}
+
 // SignInExternal binds a verified external identity to a local user account and issues a Twiggy session.
 // Never links onto kind='eval' accounts.
 func (s *MemoryStore) SignInExternal(_ context.Context, provider, subject, email, name, city string) (SessionPayload, error) {
@@ -355,7 +361,7 @@ func (s *MemoryStore) SignInExternal(_ context.Context, provider, subject, email
 	email = strings.ToLower(strings.TrimSpace(email))
 	name = strings.TrimSpace(name)
 	city = strings.TrimSpace(city)
-	if provider != "google" || subject == "" || email == "" || !strings.Contains(email, "@") {
+	if !isSessionExternalProvider(provider) || subject == "" || email == "" || !strings.Contains(email, "@") {
 		return SessionPayload{}, domain.NewError(domain.ErrValidation, "invalid external identity")
 	}
 	if name == "" {
@@ -433,7 +439,7 @@ func (s *PostgresStore) SignInExternal(ctx context.Context, provider, subject, e
 	email = strings.ToLower(strings.TrimSpace(email))
 	name = strings.TrimSpace(name)
 	city = strings.TrimSpace(city)
-	if provider != "google" || subject == "" || email == "" || !strings.Contains(email, "@") {
+	if !isSessionExternalProvider(provider) || subject == "" || email == "" || !strings.Contains(email, "@") {
 		return SessionPayload{}, domain.NewError(domain.ErrValidation, "invalid external identity")
 	}
 	if name == "" {
