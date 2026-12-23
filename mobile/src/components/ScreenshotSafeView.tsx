@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../theme/colors.ts';
+import { AppIcon } from './AppIcon.tsx';
+import { useThemeColors, type ThemeColors } from '../theme/colors.ts';
+import { RADII, SPACE } from '../theme/tokens.ts';
 
 /**
  * Wraps sensitive one-time secret displays (e.g., PAT reveal) with screenshot prevention
@@ -54,11 +56,18 @@ export function ScreenshotSafeView({
 
   return (
     <View style={styles.container}>
-      <Text style={styles.badge}>
-        {protectedActive
-          ? 'Screenshots blocked while this token is visible'
-          : 'Hide this screen before sharing or capturing screenshots'}
-      </Text>
+      <View style={styles.badgeRow}>
+        <AppIcon
+          name={protectedActive ? 'shield-checkmark-outline' : 'eye-off-outline'}
+          size={14}
+          color={colors.warningText}
+        />
+        <Text style={styles.badge}>
+          {protectedActive
+            ? 'Screenshots blocked while this token is visible'
+            : 'Hide this screen before sharing or capturing screenshots'}
+        </Text>
+      </View>
       {children}
     </View>
   );
@@ -70,11 +79,17 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.warningBorder,
       backgroundColor: colors.warningSoft,
-      borderRadius: RADIUS.md,
-      padding: SPACING.md,
-      gap: SPACING.sm,
+      borderRadius: RADII.md,
+      padding: SPACE.md,
+      gap: SPACE.sm,
+    },
+    badgeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
     },
     badge: {
+      flex: 1,
       fontSize: 12,
       fontWeight: '600',
       color: colors.warningText,

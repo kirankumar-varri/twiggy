@@ -9,9 +9,10 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { AllergenPromptCard } from '../../src/components/AllergenPromptCard.tsx';
+import { AppButton } from '../../src/components/AppButton.tsx';
+import { AppIcon } from '../../src/components/AppIcon.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import { formatPaise } from '../../src/domain/format.ts';
 import {
@@ -22,7 +23,8 @@ import {
 } from '../../src/errors/errorMap.ts';
 import type { Cart, UpdateCartItemResult } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
-import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
+import { useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
+import { RADII, SHADOWS, SPACE, TYPOGRAPHY } from '../../src/theme/tokens.ts';
 
 export default function CartScreen() {
   const { client, cart, user, refreshCart, setCartState } = useApp();
@@ -101,6 +103,18 @@ export default function CartScreen() {
   const hasUnsafe = Boolean(cart?.items.some((item) => !item.safe));
   const blocked = !hasItems || !cart?.restaurantOpen || hasUnsafe || needsAllergenProfile;
 
+  const budgetPaise = user?.budgetPaise ?? null;
+  const totalPaise = cart?.pricing.payableTotalPaise ?? 0;
+  const budgetRatio = budgetPaise && budgetPaise > 0 ? totalPaise / budgetPaise : 0;
+  const budgetPct = Math.min(100, Math.max(0, Math.round(budgetRatio * 100)));
+  const isOverBudget = budgetPaise != null && budgetPaise > 0 && totalPaise > budgetPaise;
+  const isNearBudget = budgetPaise != null && budgetPaise > 0 && !isOverBudget && budgetRatio >= 0.8;
+  const budgetColor = isOverBudget
+    ? colors.budgetOver
+    : isNearBudget
+      ? colors.budgetWarning
+      : colors.budgetSafe;
+
   return (
     <ScrollView
       style={styles.container}
@@ -128,15 +142,17 @@ export default function CartScreen() {
 
       {!hasItems ? (
         <View style={styles.emptyBox}>
-          <Ionicons name="cart-outline" size={38} color={colors.textMuted} />
+          <View style={styles.emptyIconCircle}>
+            <AppIcon name="cart-outline" size={32} color={colors.primaryText} />
+          </View>
           <Text style={styles.emptyTitle}>Your cart is empty</Text>
-          <Text style={styles.emptySubtitle}>Browse restaurants directly or ask Genie to suggest dishes.</Text>
-          <Pressable
-            style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+          <Text style={styles.emptySubtitle}>Browse restaurants directly or ask Genie to suggest safe dishes.</Text>
+          <AppButton
+            label="Browse restaurants"
+            icon="restaurant-outline"
+            size="md"
             onPress={() => router.push('/(tabs)')}
-          >
-            <Text style={styles.primaryBtnText}>Browse restaurants</Text>
-          </Pressable>
+          />
         </View>
       ) : (
         <>
@@ -146,14 +162,50 @@ export default function CartScreen() {
               <Text style={styles.rev}>Rev #{cart!.revision}</Text>
             </View>
             {!cart!.restaurantOpen ? (
-              <Text style={styles.flagDanger}>This restaurant is closed. Orders cannot be placed.</Text>
+              <View style={styles.inlineAlert}>
+                <AppIcon name="warning-outline" size={14} color={colors.dangerText} />
+                <Text style={styles.flagDanger}>This restaurant is closed. Orders cannot be placed.</Text>
+              </View>
             ) : null}
             {hasUnsafe ? (
-              <Text style={styles.flagDanger}>One or more items conflict with your saved safety rules.</Text>
+              <View style={styles.inlineAlert}>
+                <AppIcon name="alert-circle-outline" size={14} color={colors.dangerText} />
+                <Text style={styles.flagDanger}>One or more items conflict with your saved safety rules.</Text>
+              </View>
             ) : null}
           </View>
 
+          {budgetPaise != null && budgetPaise > 0 ? (
+            <View style={[styles.card, isOverBudget && styles.overBudgetCard]}>
+              <View style={styles.budgetHeader}>
+                <View style={styles.budgetLabelRow}>
+                  <AppIcon name="wallet-outline" size={16} color={budgetColor} />
+                  <Text style={styles.sectionTitle}>Budget check</Text>
+                </View>
+                <Text style={[styles.budgetStat, { color: budgetColor }]}>
+                  {formatPaise(totalPaise)} / {formatPaise(budgetPaise)}
+                </Text>
+              </View>
+              <View style={styles.progressTrack}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    { width: `${budgetPct}%`, backgroundColor: budgetColor },
+                  ]}
+                />
+              </View>
+              <Text style={[styles.budgetHint, { color: isOverBudget ? colors.dangerText : colors.textMuted }]}>
+                {isOverBudget
+                  ? `Over budget by ${formatPaise(totalPaise - budgetPaise)}. Remove items or update your budget in Profile.`
+                  : isNearBudget
+                    ? `${formatPaise(budgetPaise - totalPaise)} left under your max budget.`
+                    : `${formatPaise(budgetPaise - totalPaise)} remaining within your budget.`}
+              </Text>
+            </View>
+          ) : null}
+
           <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Items</Text>
             {cart!.items.map((item, idx) => (
               <View
                 key={item.dishId}
@@ -172,11 +224,13 @@ export default function CartScreen() {
                     style={({ pressed }) => [styles.qtyBtn, pressed && styles.pressed]}
                     disabled={busyDishId === item.dishId}
                     onPress={() => updateQty(item.dishId, item.quantity - 1)}
+                    accessibilityLabel={`Decrease quantity of ${item.name}`}
+                    accessibilityRole="button"
                   >
-                    <Text style={styles.qtyBtnText}>−</Text>
+                    <AppIcon name="remove" size={14} color={colors.text} />
                   </Pressable>
                   {busyDishId === item.dishId ? (
-                    <ActivityIndicator size="small" color={colors.primaryText} />
+                    <ActivityIndicator size="small" color={colors.primaryText} style={styles.qtyValue} />
                   ) : (
                     <Text style={styles.qtyValue}>{item.quantity}</Text>
                   )}
@@ -184,8 +238,10 @@ export default function CartScreen() {
                     style={({ pressed }) => [styles.qtyBtn, pressed && styles.pressed]}
                     disabled={busyDishId === item.dishId}
                     onPress={() => updateQty(item.dishId, item.quantity + 1)}
+                    accessibilityLabel={`Increase quantity of ${item.name}`}
+                    accessibilityRole="button"
                   >
-                    <Text style={styles.qtyBtnText}>+</Text>
+                    <AppIcon name="add" size={14} color={colors.text} />
                   </Pressable>
                 </View>
 
@@ -219,26 +275,25 @@ export default function CartScreen() {
             </View>
           </View>
 
-          <Pressable
-            style={({ pressed }) => [
-              styles.primaryBtn,
-              blocked && styles.disabled,
-              pressed && !blocked && styles.pressed,
-            ]}
-            disabled={blocked}
-            onPress={() => router.push('/checkout')}
-          >
-            <Text style={styles.primaryBtnText}>
-              {needsAllergenProfile ? 'Set Allergen Profile to Checkout' : 'Proceed to Checkout'}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={({ pressed }) => [styles.clearBtn, pressed && styles.pressed]}
-            onPress={clearCart}
-          >
-            <Text style={styles.clearBtnText}>Clear cart</Text>
-          </Pressable>
+          <View style={styles.ctaStack}>
+            <AppButton
+              label={needsAllergenProfile ? 'Set Allergen Profile to Checkout' : 'Proceed to Checkout'}
+              icon={needsAllergenProfile ? 'shield-checkmark-outline' : 'chevron-forward'}
+              iconPosition={needsAllergenProfile ? 'left' : 'right'}
+              size="lg"
+              disabled={blocked}
+              onPress={() => router.push('/checkout')}
+              fullWidth
+            />
+            <AppButton
+              label="Clear cart"
+              variant="secondary"
+              size="md"
+              icon="trash-outline"
+              onPress={clearCart}
+              fullWidth
+            />
+          </View>
         </>
       )}
     </ScrollView>
@@ -248,19 +303,24 @@ export default function CartScreen() {
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.bg },
-    content: { padding: SPACING.lg, gap: SPACING.md, paddingBottom: SPACING.xxl },
+    content: { padding: SPACE.lg, gap: SPACE.md, paddingBottom: SPACE.xxl },
     card: {
       backgroundColor: colors.surface,
-      borderRadius: RADIUS.lg,
-      padding: SPACING.lg,
+      borderRadius: RADII.lg,
+      padding: SPACE.lg,
       borderWidth: 1,
       borderColor: colors.border,
-      gap: SPACING.sm,
+      gap: SPACE.sm,
+      ...SHADOWS.card,
+    },
+    overBudgetCard: {
+      borderColor: colors.dangerBorder,
+      backgroundColor: colors.dangerSoft,
     },
     headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    restaurant: { fontSize: 16, fontWeight: '700', color: colors.text, flex: 1, paddingRight: 8 },
+    restaurant: { ...TYPOGRAPHY.subheading, color: colors.text, flex: 1, paddingRight: 8 },
     rev: {
-      fontSize: 12,
+      fontSize: 11.5,
       fontWeight: '700',
       color: colors.infoText,
       backgroundColor: colors.infoSoft,
@@ -268,10 +328,34 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.infoBorder,
       paddingHorizontal: 8,
       paddingVertical: 3,
-      borderRadius: RADIUS.pill,
+      borderRadius: RADII.pill,
       overflow: 'hidden',
     },
-    flagDanger: { fontSize: 12, color: colors.dangerText, fontWeight: '600' },
+    inlineAlert: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.dangerSoft,
+      borderWidth: 1,
+      borderColor: colors.dangerBorder,
+      padding: 8,
+      borderRadius: RADII.sm,
+    },
+    flagDanger: { fontSize: 12, color: colors.dangerText, fontWeight: '600', flexShrink: 1 },
+    budgetHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+    budgetLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    budgetStat: { fontSize: 12.5, fontWeight: '800', fontVariant: ['tabular-nums'] },
+    progressTrack: {
+      height: 8,
+      borderRadius: RADII.pill,
+      backgroundColor: colors.surfaceMuted,
+      overflow: 'hidden',
+    },
+    progressFill: {
+      height: '100%',
+      borderRadius: RADII.pill,
+    },
+    budgetHint: { fontSize: 12, fontWeight: '500' },
     itemRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -285,59 +369,72 @@ function createStyles(colors: ThemeColors) {
       paddingBottom: 2,
     },
     itemInfo: { flex: 1, gap: 2 },
-    itemName: { fontSize: 14, fontWeight: '600', color: colors.text },
+    itemName: { fontSize: 14, fontWeight: '700', color: colors.text },
     itemMeta: { fontSize: 12, color: colors.textMuted },
-    qtyControls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    qtyBtn: {
-      width: 30,
-      height: 30,
-      borderRadius: RADIUS.sm,
+    qtyControls: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surfaceMuted,
       borderWidth: 1,
       borderColor: colors.border,
+      borderRadius: RADII.sm,
+      paddingHorizontal: 3,
+      paddingVertical: 2,
+      gap: 4,
+    },
+    qtyBtn: {
+      width: 28,
+      height: 28,
+      borderRadius: 6,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: colors.surfaceMuted,
     },
-    qtyBtnText: { fontSize: 16, fontWeight: '700', color: colors.text },
-    qtyValue: { fontSize: 14, fontWeight: '700', color: colors.text, minWidth: 18, textAlign: 'center' },
-    lineTotal: { fontSize: 14, fontWeight: '600', color: colors.text, minWidth: 68, textAlign: 'right' },
+    qtyValue: {
+      fontSize: 13.5,
+      fontWeight: '700',
+      color: colors.text,
+      minWidth: 20,
+      textAlign: 'center',
+      fontVariant: ['tabular-nums'],
+    },
+    lineTotal: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.text,
+      minWidth: 70,
+      textAlign: 'right',
+      fontVariant: ['tabular-nums'],
+    },
     sectionTitle: { fontSize: 14, fontWeight: '700', color: colors.text },
     row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     muted: { fontSize: 13, color: colors.textMuted },
     amount: { fontSize: 14, color: colors.text, fontVariant: ['tabular-nums'] },
     divider: { height: 1, backgroundColor: colors.border, marginVertical: 4 },
     totalLabel: { fontSize: 15, fontWeight: '700', color: colors.text },
-    totalValue: { fontSize: 16, fontWeight: '800', color: colors.primaryText, fontVariant: ['tabular-nums'] },
+    totalValue: { fontSize: 17, fontWeight: '800', color: colors.primaryText, fontVariant: ['tabular-nums'] },
     emptyBox: {
       backgroundColor: colors.surface,
-      borderRadius: RADIUS.xl,
+      borderRadius: RADII.xl,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: SPACING.xxl + 4,
+      padding: SPACE.xxl + 4,
       alignItems: 'center',
-      gap: 10,
+      gap: SPACE.md,
+      ...SHADOWS.card,
     },
-    emptyTitle: { fontSize: 18, fontWeight: '700', color: colors.text },
-    emptySubtitle: { fontSize: 13, color: colors.textMuted, textAlign: 'center', lineHeight: 19 },
-    primaryBtn: {
-      backgroundColor: colors.primary,
-      borderRadius: RADIUS.md,
-      paddingVertical: 14,
-      paddingHorizontal: 18,
-      alignItems: 'center',
-      marginTop: 4,
-    },
-    primaryBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 15 },
-    clearBtn: {
-      backgroundColor: colors.surfaceMuted,
+    emptyIconCircle: {
+      width: 64,
+      height: 64,
+      borderRadius: 32,
+      backgroundColor: colors.primarySoft,
       borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: RADIUS.md,
-      paddingVertical: 12,
+      borderColor: colors.primaryBorder,
       alignItems: 'center',
+      justifyContent: 'center',
     },
-    clearBtnText: { color: colors.dangerText, fontWeight: '600', fontSize: 14 },
-    pressed: { opacity: 0.85 },
-    disabled: { opacity: 0.45 },
+    emptyTitle: { ...TYPOGRAPHY.heading, color: colors.text },
+    emptySubtitle: { ...TYPOGRAPHY.body, color: colors.textMuted, textAlign: 'center' },
+    ctaStack: { gap: SPACE.sm },
+    pressed: { opacity: 0.8 },
   });
 }

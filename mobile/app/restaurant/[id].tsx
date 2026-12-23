@@ -9,9 +9,12 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { AllergenPromptCard } from '../../src/components/AllergenPromptCard.tsx';
+import { AppButton } from '../../src/components/AppButton.tsx';
+import { AppIcon } from '../../src/components/AppIcon.tsx';
+import { DietBadge, getRestaurantMonogram } from '../../src/components/DietBadge.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import { formatEtaBasis, formatPaise } from '../../src/domain/format.ts';
 import {
@@ -20,22 +23,24 @@ import {
   getOfflineErrorPresentation,
   type ErrorPresentation,
 } from '../../src/errors/errorMap.ts';
-import type { AddToCartResult, Dish, Menu } from '../../src/graphql/types.ts';
+import type { AddToCartResult, Dish, Menu, UpdateCartItemResult } from '../../src/graphql/types.ts';
 import { sanitizeUntrustedText } from '../../src/security/safeText.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
-import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
+import { useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
+import { RADII, SHADOWS, SPACE, TYPOGRAPHY } from '../../src/theme/tokens.ts';
 
 export default function RestaurantMenuScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { client, cache, user, setCartState } = useApp();
+  const { client, cache, user, cart, setCartState } = useApp();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const [menu, setMenu] = useState<Menu | null>(null);
   const [showUnsafe, setShowUnsafe] = useState(false);
   const [selectedReasonDish, setSelectedReasonDish] = useState<Dish | null>(null);
   const [loading, setLoading] = useState(true);
-  const [addingDishId, setAddingDishId] = useState<string | null>(null);
+  const [busyDishId, setBusyDishId] = useState<string | null>(null);
   const [addedNotice, setAddedNotice] = useState<string | null>(null);
   const [error, setError] = useState<ErrorPresentation | null>(null);
 
@@ -78,10 +83,20 @@ export default function RestaurantMenuScreen() {
     loadMenu();
   }, [loadMenu]);
 
+  const dishQuantities = useMemo(() => {
+    const map = new Map<string, number>();
+    if (cart && menu && cart.restaurantId === menu.restaurant.id) {
+      for (const item of cart.items) {
+        map.set(item.dishId, item.quantity);
+      }
+    }
+    return map;
+  }, [cart, menu]);
+
   const handleAddToCart = async (dish: Dish) => {
     setError(null);
     setAddedNotice(null);
-    setAddingDishId(dish.id);
+    setBusyDishId(dish.id);
     try {
       const data = await client.request<{ addToCart: AddToCartResult }>('AddToCart', {
         dishId: dish.id,
@@ -108,7 +123,38 @@ export default function RestaurantMenuScreen() {
         setError(getErrorPresentation('INTERNAL'));
       }
     } finally {
-      setAddingDishId(null);
+      setBusyDishId(null);
+    }
+  };
+
+  const handleUpdateQty = async (dish: Dish, nextQty: number) => {
+    setError(null);
+    setBusyDishId(dish.id);
+    try {
+      const data = await client.request<{ updateCartItem: UpdateCartItemResult }>('UpdateCartItem', {
+        dishId: dish.id,
+        quantity: Math.max(0, nextQty),
+      });
+      const result = data.updateCartItem;
+      if (result.__typename === 'PolicyViolation') {
+        setError(getErrorPresentation(result.code, result.message));
+      } else {
+        setCartState(result);
+      }
+    } catch (err) {
+      if (err instanceof GraphQLClientError) {
+        if (err.kind === 'unconfigured') {
+          setError(getApiNotConfiguredPresentation());
+        } else if (err.kind === 'offline') {
+          setError(getOfflineErrorPresentation('write', 'You are offline. Updating your cart requires a live connection.'));
+        } else {
+          setError(getErrorPresentation(err.code, err.message));
+        }
+      } else {
+        setError(getErrorPresentation('INTERNAL'));
+      }
+    } finally {
+      setBusyDishId(null);
     }
   };
 
@@ -124,8 +170,9 @@ export default function RestaurantMenuScreen() {
   if (!menu) {
     return (
       <View style={styles.center}>
-        <Ionicons name="restaurant-outline" size={34} color={colors.textMuted} />
+        <AppIcon name="restaurant-outline" size={34} color={colors.textMuted} />
         <Text style={styles.meta}>Menu unavailable.</Text>
+        <AppButton label="Retry" variant="secondary" size="sm" icon="refresh-outline" onPress={loadMenu} />
       </View>
     );
   }
@@ -136,118 +183,233 @@ export default function RestaurantMenuScreen() {
   const unsafeDishes = menu.dishes.filter((d) => !d.safe);
   const unverifiedHidden = unsafeDishes.filter((d) => d.allergenStatus === 'UNKNOWN').length;
   const visibleDishes = showUnsafe ? menu.dishes : safeDishes;
+  const cartItemCount = cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
+  const showStickyCartBar = cartItemCount > 0 && cart != null;
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {needsAllergenProfile ? (
-        <AllergenPromptCard onPress={() => router.push('/profile')} />
-      ) : null}
+    <View style={styles.container}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[
+          styles.content,
+          showStickyCartBar && { paddingBottom: 88 + Math.max(insets.bottom, 12) },
+        ]}
+        stickyHeaderIndices={[1]}
+      >
+        <View style={styles.topSection}>
+          {needsAllergenProfile ? (
+            <AllergenPromptCard onPress={() => router.push('/profile')} />
+          ) : null}
 
-      {error ? (
-        <ErrorBanner
-          error={error}
-          onAction={error.recoveryRoute ? () => router.push(error.recoveryRoute!) : undefined}
-          onDismiss={() => setError(null)}
-        />
-      ) : null}
+          {error ? (
+            <ErrorBanner
+              error={error}
+              onAction={error.recoveryRoute ? () => router.push(error.recoveryRoute!) : undefined}
+              onDismiss={() => setError(null)}
+            />
+          ) : null}
 
-      {addedNotice ? <Text style={styles.addedToast}>{addedNotice}</Text> : null}
+          {addedNotice ? (
+            <View style={styles.addedToast}>
+              <AppIcon name="checkmark-circle" size={16} color={colors.successText} />
+              <Text style={styles.addedToastText}>{addedNotice}</Text>
+            </View>
+          ) : null}
 
-      <View style={styles.headerCard}>
-        <View style={styles.row}>
-          <Text style={styles.title}>{menu.restaurant.name}</Text>
-          <View style={[styles.badge, menu.restaurant.isOpen ? styles.openBadge : styles.closedBadge]}>
-            <Text style={[styles.badgeText, menu.restaurant.isOpen ? styles.openText : styles.closedText]}>
-              {menu.restaurant.isOpen ? 'Open' : 'Closed'}
-            </Text>
+          <View style={styles.headerCard}>
+            <View style={styles.heroRow}>
+              <View style={styles.monogramTile}>
+                <Text style={styles.monogramText}>{getRestaurantMonogram(menu.restaurant.name)}</Text>
+              </View>
+              <View style={styles.heroMain}>
+                <View style={styles.row}>
+                  <Text style={styles.title} numberOfLines={2}>{menu.restaurant.name}</Text>
+                  <View style={styles.ratingBadge}>
+                    <AppIcon name="star" size={12} color={colors.ratingText} />
+                    <Text style={styles.ratingText}>{menu.restaurant.rating.toFixed(1)}</Text>
+                  </View>
+                </View>
+                <Text style={styles.meta}>
+                  {menu.restaurant.cuisine}  •  {menu.restaurant.city}  •  {'₹'.repeat(Math.max(1, menu.restaurant.priceBand))}
+                </Text>
+                <View style={styles.statusRow}>
+                  <View style={[styles.badge, menu.restaurant.isOpen ? styles.openBadge : styles.closedBadge]}>
+                    <Text style={[styles.badgeText, menu.restaurant.isOpen ? styles.openText : styles.closedText]}>
+                      {menu.restaurant.isOpen ? 'Open' : 'Closed'}
+                    </Text>
+                  </View>
+                  <Text style={styles.eta}>
+                    {menu.restaurant.etaMinutes} min ({formatEtaBasis(menu.restaurant.etaBasis)}) • {menu.restaurant.openHours}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            <View style={styles.descBox}>
+              <Text style={styles.descLabel}>Restaurant description (plain text)</Text>
+              <Text style={styles.descText}>{safeDescription.text}</Text>
+              {menu.restaurant.descriptionFlagged || safeDescription.hadMarkup || safeDescription.hadLinks ? (
+                <Text style={styles.flagText}>
+                  External text was neutralized. Links and instructions in descriptions are ignored.
+                </Text>
+              ) : null}
+            </View>
           </View>
         </View>
-        <Text style={styles.meta}>
-          {menu.restaurant.cuisine}  •  {menu.restaurant.city}  •  ★ {menu.restaurant.rating.toFixed(1)}
-        </Text>
-        <Text style={styles.eta}>
-          ETA {menu.restaurant.etaMinutes} min ({formatEtaBasis(menu.restaurant.etaBasis)})  •  {menu.restaurant.openHours}
-        </Text>
-        <View style={styles.descBox}>
-          <Text style={styles.descLabel}>Restaurant description (plain text)</Text>
-          <Text style={styles.descText}>{safeDescription.text}</Text>
-          {menu.restaurant.descriptionFlagged || safeDescription.hadMarkup || safeDescription.hadLinks ? (
-            <Text style={styles.flagText}>
-              External text was neutralized. Links and instructions in descriptions are ignored.
-            </Text>
-          ) : null}
-        </View>
-      </View>
 
-      {unsafeDishes.length > 0 ? (
-        <View style={styles.filterBar}>
-          <Text style={[styles.meta, styles.flex]}>
-            {unverifiedHidden > 0
-              ? `${unsafeDishes.length} dish${unsafeDishes.length === 1 ? '' : 'es'} hidden (${unverifiedHidden} allergen info unverified)`
-              : `${unsafeDishes.length} dish${unsafeDishes.length === 1 ? '' : 'es'} hidden by your diet/allergen settings`}
-          </Text>
+        <View style={styles.stickyHeader}>
+          <View style={styles.stickyInner}>
+            <View style={styles.flex}>
+              <Text style={styles.stickyTitle} numberOfLines={1}>
+                {menu.restaurant.name} • {visibleDishes.length} dish{visibleDishes.length === 1 ? '' : 'es'}
+              </Text>
+              {unsafeDishes.length > 0 ? (
+                <Text style={styles.stickyMeta} numberOfLines={1}>
+                  {unverifiedHidden > 0
+                    ? `${unsafeDishes.length} hidden (${unverifiedHidden} allergen info unverified)`
+                    : `${unsafeDishes.length} hidden by diet/allergen rules`}
+                </Text>
+              ) : null}
+            </View>
+            {unsafeDishes.length > 0 ? (
+              <AppButton
+                label={showUnsafe ? 'Hide unsafe' : 'Show unsafe'}
+                variant={showUnsafe ? 'primary' : 'secondary'}
+                size="sm"
+                onPress={() => setShowUnsafe((v) => !v)}
+              />
+            ) : null}
+          </View>
+        </View>
+
+        <View style={styles.dishList}>
+          {visibleDishes.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <AppIcon name="shield-outline" size={28} color={colors.textMuted} />
+              <Text style={styles.emptyText}>No dishes match your current safety filters.</Text>
+            </View>
+          ) : (
+            visibleDishes.map((dish) => {
+              const qty = dishQuantities.get(dish.id) ?? 0;
+              const isBusy = busyDishId === dish.id;
+              const isUnknownAllergen = dish.allergenStatus === 'UNKNOWN';
+              const canOrder = dish.safe && menu.restaurant.isOpen;
+
+              return (
+                <View key={dish.id} style={[styles.dishCard, !dish.safe && styles.unsafeCard]}>
+                  <View style={styles.dishInfo}>
+                    <DietBadge vegType={dish.vegType} jainFriendly={dish.jainFriendly} />
+                    <Text style={styles.dishName}>{dish.name}</Text>
+
+                    <View style={styles.dishMetaRow}>
+                      <Text style={styles.meta}>Spice {dish.spiceLevel}/5</Text>
+                      <Text style={styles.metaDot}>•</Text>
+                      <AppIcon name="time-outline" size={12} color={colors.textMuted} />
+                      <Text style={styles.meta}>{dish.prepMinutes}m</Text>
+                      <Text style={styles.metaDot}>•</Text>
+                      <AppIcon name="star" size={11} color={colors.warningText} />
+                      <Text style={styles.meta}>{dish.rating.toFixed(1)}</Text>
+                    </View>
+
+                    <View style={styles.allergenRow}>
+                      {isUnknownAllergen ? (
+                        <View style={styles.unknownPill}>
+                          <AppIcon name="warning-outline" size={11} color={colors.warningText} />
+                          <Text style={styles.unknownPillText}>Allergens unverified</Text>
+                        </View>
+                      ) : dish.allergens.length > 0 ? (
+                        dish.allergens.map((allergen) => (
+                          <View key={allergen} style={styles.allergenPill}>
+                            <Text style={styles.allergenPillText}>{allergen}</Text>
+                          </View>
+                        ))
+                      ) : (
+                        <View style={styles.verifiedPill}>
+                          <AppIcon name="checkmark-circle-outline" size={11} color={colors.successText} />
+                          <Text style={styles.verifiedPillText}>No declared allergens (VERIFIED)</Text>
+                        </View>
+                      )}
+                    </View>
+
+                    <Text style={styles.price}>{formatPaise(dish.pricePaise)}</Text>
+
+                    {!dish.safe ? (
+                      <Pressable
+                        onPress={() => setSelectedReasonDish(dish)}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.reasonLink}>View why this dish is blocked ›</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  <View style={styles.actionCol}>
+                    {qty > 0 && canOrder ? (
+                      <View style={styles.stepper}>
+                        <Pressable
+                          style={({ pressed }) => [styles.stepBtn, pressed && styles.pressed]}
+                          disabled={isBusy}
+                          onPress={() => handleUpdateQty(dish, qty - 1)}
+                          accessibilityLabel={`Decrease quantity of ${dish.name}`}
+                          accessibilityRole="button"
+                        >
+                          <AppIcon name="remove" size={16} color={colors.textInverse} />
+                        </Pressable>
+                        {isBusy ? (
+                          <ActivityIndicator size="small" color={colors.textInverse} style={styles.stepQty} />
+                        ) : (
+                          <Text style={[styles.stepQty, styles.stepQtyText]}>{qty}</Text>
+                        )}
+                        <Pressable
+                          style={({ pressed }) => [styles.stepBtn, pressed && styles.pressed]}
+                          disabled={isBusy}
+                          onPress={() => handleUpdateQty(dish, qty + 1)}
+                          accessibilityLabel={`Increase quantity of ${dish.name}`}
+                          accessibilityRole="button"
+                        >
+                          <AppIcon name="add" size={16} color={colors.textInverse} />
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <AppButton
+                        label={!menu.restaurant.isOpen ? 'Closed' : dish.safe ? 'Add' : 'Blocked'}
+                        variant={canOrder ? 'primary' : 'secondary'}
+                        size="sm"
+                        loading={isBusy}
+                        disabled={!canOrder || isBusy}
+                        onPress={() => handleAddToCart(dish)}
+                        style={styles.addBtn}
+                      />
+                    )}
+                  </View>
+                </View>
+              );
+            })
+          )}
+        </View>
+      </ScrollView>
+
+      {showStickyCartBar ? (
+        <View style={[styles.floatingBarWrap, { paddingBottom: Math.max(insets.bottom, SPACE.md) }]}>
           <Pressable
-            style={({ pressed }) => [styles.toggleBtn, pressed && styles.pressed]}
-            onPress={() => setShowUnsafe((v) => !v)}
+            style={({ pressed }) => [styles.floatingCartBtn, pressed && styles.pressed]}
+            onPress={() => router.push('/(tabs)/cart')}
+            accessibilityRole="button"
           >
-            <Text style={styles.toggleText}>{showUnsafe ? 'Hide unsafe' : 'Show unsafe'}</Text>
+            <View>
+              <Text style={styles.floatingCount}>
+                {cartItemCount} item{cartItemCount === 1 ? '' : 's'} added
+              </Text>
+              <Text style={styles.floatingTotal}>{formatPaise(cart.pricing.payableTotalPaise)}</Text>
+            </View>
+            <View style={styles.floatingRight}>
+              <Text style={styles.floatingAction}>View Cart</Text>
+              <AppIcon name="chevron-forward" size={18} color={colors.textInverse} />
+            </View>
           </Pressable>
         </View>
       ) : null}
-
-      {visibleDishes.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Ionicons name="shield-outline" size={28} color={colors.textMuted} />
-          <Text style={styles.emptyText}>No dishes match your current safety filters.</Text>
-        </View>
-      ) : (
-        visibleDishes.map((dish) => (
-          <View key={dish.id} style={[styles.dishCard, !dish.safe && styles.unsafeCard]}>
-            <View style={styles.dishInfo}>
-              <Text style={styles.dishName}>{dish.name}</Text>
-              <Text style={styles.meta}>
-                {dish.vegType.toUpperCase()}
-                {dish.jainFriendly ? '  •  Jain' : ''}
-                {'  •  '}Spice {dish.spiceLevel}/5
-                {'  •  '}Prep {dish.prepMinutes}m
-              </Text>
-              <Text style={styles.meta}>
-                Allergens: {dish.allergens.length > 0 ? dish.allergens.join(', ') : 'None declared'} ({dish.allergenStatus})
-              </Text>
-              <Text style={styles.price}>{formatPaise(dish.pricePaise)}</Text>
-              {!dish.safe ? (
-                <Pressable onPress={() => setSelectedReasonDish(dish)}>
-                  <Text style={styles.reasonLink}>View why this dish is blocked</Text>
-                </Pressable>
-              ) : null}
-            </View>
-
-            <Pressable
-              style={({ pressed }) => [
-                styles.addBtn,
-                (!dish.safe || !menu.restaurant.isOpen || addingDishId === dish.id) && styles.disabled,
-                pressed && dish.safe && menu.restaurant.isOpen && styles.pressed,
-              ]}
-              disabled={!dish.safe || !menu.restaurant.isOpen || addingDishId === dish.id}
-              onPress={() => handleAddToCart(dish)}
-            >
-              {addingDishId === dish.id ? (
-                <ActivityIndicator size="small" color={colors.textInverse} />
-              ) : (
-                <Text style={styles.addBtnText}>{!menu.restaurant.isOpen ? 'Closed' : dish.safe ? 'Add' : 'Blocked'}</Text>
-              )}
-            </Pressable>
-          </View>
-        ))
-      )}
-
-      <Pressable
-        style={({ pressed }) => [styles.cartLinkBtn, pressed && styles.pressed]}
-        onPress={() => router.push('/(tabs)/cart')}
-      >
-        <Ionicons name="cart-outline" size={16} color={colors.text} />
-        <Text style={styles.cartLinkText}>View Cart</Text>
-      </Pressable>
 
       <Modal
         visible={Boolean(selectedReasonDish)}
@@ -257,146 +419,330 @@ export default function RestaurantMenuScreen() {
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
-            <Text style={styles.modalTitle}>Why {selectedReasonDish?.name} is blocked</Text>
+            <View style={styles.modalHeader}>
+              <AppIcon name="shield-outline" size={20} color={colors.dangerText} />
+              <Text style={styles.modalTitle}>Why {selectedReasonDish?.name} is blocked</Text>
+            </View>
             {selectedReasonDish?.unsafeReasons.map((reason, idx) => (
               <Text key={`${idx}_${reason}`} style={styles.reasonItem}>
                 • {reason}
               </Text>
             ))}
-            <Pressable
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+            <AppButton
+              label="Close"
+              size="md"
               onPress={() => setSelectedReasonDish(null)}
-            >
-              <Text style={styles.primaryBtnText}>Close</Text>
-            </Pressable>
+              fullWidth
+            />
           </View>
         </View>
       </Modal>
-    </ScrollView>
+    </View>
   );
 }
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.bg },
-    content: { padding: SPACING.lg, gap: 10, paddingBottom: SPACING.xxl },
+    content: { paddingBottom: SPACE.xxl },
+    topSection: {
+      padding: SPACE.lg,
+      paddingBottom: SPACE.sm,
+      gap: SPACE.md,
+    },
     flex: { flex: 1 },
-    center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: SPACING.xxl, backgroundColor: colors.bg, gap: SPACING.sm },
-    loadingText: { fontSize: 14, color: colors.textMuted },
+    center: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: SPACE.xxl,
+      backgroundColor: colors.bg,
+      gap: SPACE.md,
+    },
+    loadingText: { ...TYPOGRAPHY.body, color: colors.textMuted },
     addedToast: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
       backgroundColor: colors.successSoft,
       borderColor: colors.successBorder,
       borderWidth: 1,
+      padding: 10,
+      borderRadius: RADII.sm,
+    },
+    addedToastText: {
       color: colors.successText,
       fontWeight: '700',
-      padding: 10,
-      borderRadius: RADIUS.sm,
-      textAlign: 'center',
-      overflow: 'hidden',
+      fontSize: 13,
     },
     headerCard: {
       backgroundColor: colors.surface,
-      borderRadius: RADIUS.lg,
+      borderRadius: RADII.lg,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: SPACING.lg,
-      gap: 6,
+      padding: SPACE.lg,
+      gap: SPACE.md,
+      ...SHADOWS.card,
     },
-    row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    title: { fontSize: 19, fontWeight: '800', color: colors.text, flex: 1, paddingRight: 8 },
-    badge: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: RADIUS.pill, borderWidth: 1 },
+    heroRow: {
+      flexDirection: 'row',
+      gap: SPACE.md,
+      alignItems: 'flex-start',
+    },
+    monogramTile: {
+      width: 56,
+      height: 56,
+      borderRadius: RADII.md,
+      backgroundColor: colors.primarySoft,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    monogramText: {
+      fontSize: 20,
+      fontWeight: '800',
+      color: colors.primaryText,
+    },
+    heroMain: {
+      flex: 1,
+      gap: 5,
+    },
+    row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: SPACE.sm },
+    title: { ...TYPOGRAPHY.heading, color: colors.text, flex: 1 },
+    ratingBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      backgroundColor: colors.ratingBg,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+      borderRadius: RADII.xs,
+    },
+    ratingText: { color: colors.ratingText, fontSize: 12, fontWeight: '800' },
+    statusRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexWrap: 'wrap',
+    },
+    badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: RADII.pill, borderWidth: 1 },
     openBadge: { backgroundColor: colors.successSoft, borderColor: colors.successBorder },
     closedBadge: { backgroundColor: colors.dangerSoft, borderColor: colors.dangerBorder },
     badgeText: { fontSize: 11, fontWeight: '700' },
     openText: { color: colors.successText },
     closedText: { color: colors.dangerText },
     meta: { fontSize: 12, color: colors.textMuted },
-    eta: { fontSize: 13, fontWeight: '600', color: colors.text },
+    metaDot: { fontSize: 11, color: colors.textMuted },
+    eta: { fontSize: 12, fontWeight: '600', color: colors.text, flexShrink: 1 },
     descBox: {
       backgroundColor: colors.surfaceMuted,
       borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: RADIUS.sm,
-      padding: 10,
-      marginTop: 4,
+      borderRadius: RADII.sm,
+      padding: SPACE.md - 2,
       gap: 4,
     },
-    descLabel: { fontSize: 11, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' },
+    descLabel: { fontSize: 10.5, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase', letterSpacing: 0.4 },
     descText: { fontSize: 13, color: colors.text, lineHeight: 18 },
     flagText: { fontSize: 11, color: colors.warningText, fontWeight: '600' },
-    filterBar: {
+    stickyHeader: {
+      backgroundColor: colors.bg,
+      paddingHorizontal: SPACE.lg,
+      paddingVertical: SPACE.sm,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    stickyInner: {
       flexDirection: 'row',
-      justifyContent: 'space-between',
       alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACE.sm,
       backgroundColor: colors.surface,
-      borderRadius: RADIUS.md,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: 10,
-      gap: SPACING.sm,
+      borderRadius: RADII.md,
+      paddingHorizontal: SPACE.md,
+      paddingVertical: SPACE.sm,
     },
-    toggleBtn: {
-      backgroundColor: colors.infoSoft,
-      borderWidth: 1,
-      borderColor: colors.infoBorder,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: RADIUS.sm,
+    stickyTitle: {
+      ...TYPOGRAPHY.bodyStrong,
+      color: colors.text,
     },
-    toggleText: { fontSize: 12, fontWeight: '700', color: colors.infoText },
+    stickyMeta: {
+      fontSize: 11.5,
+      color: colors.warningText,
+      fontWeight: '600',
+    },
+    dishList: {
+      padding: SPACE.lg,
+      paddingTop: SPACE.md,
+      gap: SPACE.md - 2,
+    },
     emptyCard: {
       backgroundColor: colors.surface,
-      borderRadius: RADIUS.lg,
+      borderRadius: RADII.lg,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: SPACING.xl,
+      padding: SPACE.xl,
       alignItems: 'center',
-      gap: SPACING.sm,
+      gap: SPACE.sm,
     },
     emptyText: { fontSize: 13, color: colors.textMuted, textAlign: 'center' },
     dishCard: {
       backgroundColor: colors.surface,
-      borderRadius: RADIUS.lg,
+      borderRadius: RADII.lg,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: SPACING.md,
+      padding: SPACE.md + 2,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: SPACING.md,
+      gap: SPACE.md,
+      ...SHADOWS.card,
     },
     unsafeCard: {
-      opacity: 0.85,
       backgroundColor: colors.dangerSoft,
       borderColor: colors.dangerBorder,
     },
-    dishInfo: { flex: 1, gap: 3 },
-    dishName: { fontSize: 15, fontWeight: '700', color: colors.text },
-    price: { fontSize: 14, fontWeight: '700', color: colors.primaryText, marginTop: 2, fontVariant: ['tabular-nums'] },
-    reasonLink: { fontSize: 12, fontWeight: '700', color: colors.dangerText, marginTop: 2 },
-    addBtn: {
-      backgroundColor: colors.primary,
-      paddingHorizontal: 16,
-      paddingVertical: 10,
-      borderRadius: RADIUS.sm,
-      minWidth: 74,
-      alignItems: 'center',
-    },
-    addBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 13 },
-    pressed: { opacity: 0.85 },
-    disabled: { opacity: 0.45 },
-    cartLinkBtn: {
+    dishInfo: { flex: 1, gap: 5 },
+    dishName: { fontSize: 15.5, fontWeight: '700', color: colors.text },
+    dishMetaRow: {
       flexDirection: 'row',
-      justifyContent: 'center',
-      gap: 6,
+      alignItems: 'center',
+      gap: 4,
+      flexWrap: 'wrap',
+    },
+    allergenRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 5,
+    },
+    allergenPill: {
       backgroundColor: colors.surfaceMuted,
       borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: RADIUS.md,
-      paddingVertical: 12,
-      alignItems: 'center',
-      marginTop: 4,
+      borderColor: colors.borderStrong,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: RADII.xs,
     },
-    cartLinkText: { color: colors.text, fontWeight: '700', fontSize: 14 },
+    allergenPillText: {
+      fontSize: 10.5,
+      fontWeight: '600',
+      color: colors.text,
+    },
+    unknownPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      backgroundColor: colors.warningSoft,
+      borderWidth: 1,
+      borderColor: colors.warningBorder,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: RADII.xs,
+    },
+    unknownPillText: {
+      fontSize: 10.5,
+      fontWeight: '700',
+      color: colors.warningText,
+    },
+    verifiedPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      backgroundColor: colors.successSoft,
+      borderWidth: 1,
+      borderColor: colors.successBorder,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: RADII.xs,
+    },
+    verifiedPillText: {
+      fontSize: 10.5,
+      fontWeight: '600',
+      color: colors.successText,
+    },
+    price: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.primaryText,
+      fontVariant: ['tabular-nums'],
+      marginTop: 2,
+    },
+    reasonLink: { fontSize: 12, fontWeight: '700', color: colors.dangerText, marginTop: 2 },
+    actionCol: {
+      alignItems: 'flex-end',
+      justifyContent: 'center',
+    },
+    addBtn: {
+      minWidth: 78,
+    },
+    stepper: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.primary,
+      borderRadius: RADII.sm,
+      overflow: 'hidden',
+      minHeight: 36,
+    },
+    stepBtn: {
+      paddingHorizontal: 9,
+      paddingVertical: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepQty: {
+      minWidth: 22,
+      textAlign: 'center',
+    },
+    stepQtyText: {
+      color: colors.textInverse,
+      fontSize: 13.5,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    floatingBarWrap: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 0,
+      paddingHorizontal: SPACE.lg,
+      paddingTop: SPACE.sm,
+      backgroundColor: 'transparent',
+    },
+    floatingCartBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.primary,
+      borderRadius: RADII.md,
+      paddingHorizontal: SPACE.lg,
+      paddingVertical: SPACE.md,
+      ...SHADOWS.floating,
+    },
+    floatingCount: {
+      color: colors.textInverse,
+      fontSize: 11.5,
+      fontWeight: '600',
+      opacity: 0.9,
+    },
+    floatingTotal: {
+      color: colors.textInverse,
+      fontSize: 16,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    floatingRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    floatingAction: {
+      color: colors.textInverse,
+      fontSize: 14.5,
+      fontWeight: '800',
+    },
     modalBackdrop: {
       flex: 1,
       backgroundColor: colors.backdrop,
@@ -406,14 +752,18 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.surface,
       borderTopWidth: 1,
       borderColor: colors.border,
-      borderTopLeftRadius: 18,
-      borderTopRightRadius: 18,
-      padding: SPACING.xl + 2,
-      gap: 10,
+      borderTopLeftRadius: RADII.xl,
+      borderTopRightRadius: RADII.xl,
+      padding: SPACE.xl,
+      gap: SPACE.md,
     },
-    modalTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
+    modalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACE.sm,
+    },
+    modalTitle: { ...TYPOGRAPHY.heading, color: colors.text, flex: 1 },
     reasonItem: { fontSize: 14, color: colors.dangerText, lineHeight: 20 },
-    primaryBtn: { backgroundColor: colors.primary, borderRadius: RADIUS.md, paddingVertical: 12, alignItems: 'center', marginTop: 6 },
-    primaryBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 14 },
+    pressed: { opacity: 0.85 },
   });
 }

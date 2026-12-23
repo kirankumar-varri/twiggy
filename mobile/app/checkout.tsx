@@ -9,6 +9,8 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useApp } from '../src/context/AppContext.tsx';
+import { AppButton } from '../src/components/AppButton.tsx';
+import { AppIcon } from '../src/components/AppIcon.tsx';
 import { ApprovalSheet } from '../src/components/ApprovalSheet.tsx';
 import { ErrorBanner } from '../src/components/ErrorBanner.tsx';
 import {
@@ -33,7 +35,8 @@ import type {
   PreviewOrderResult,
 } from '../src/graphql/types.ts';
 import { GraphQLClientError } from '../src/api/graphqlClient.ts';
-import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../src/theme/colors.ts';
+import { useThemeColors, type ThemeColors } from '../src/theme/colors.ts';
+import { RADII, SHADOWS, SPACE, TYPOGRAPHY } from '../src/theme/tokens.ts';
 
 export default function CheckoutScreen() {
   const { client, refreshCart } = useApp();
@@ -172,14 +175,20 @@ export default function CheckoutScreen() {
       ) : null}
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Delivery Address</Text>
+        <View style={styles.sectionHeader}>
+          <View style={styles.stepNum}>
+            <Text style={styles.stepNumText}>1</Text>
+          </View>
+          <Text style={styles.cardTitle}>Delivery Address</Text>
+        </View>
         {addresses.length === 0 ? (
-          <Pressable
-            style={({ pressed }) => [styles.emptyAddrBtn, pressed && styles.pressed]}
+          <AppButton
+            label="Add a delivery address in Profile"
+            variant="secondary"
+            icon="location-outline"
             onPress={() => router.push('/profile')}
-          >
-            <Text style={styles.linkText}>Add a delivery address in Profile</Text>
-          </Pressable>
+            fullWidth
+          />
         ) : (
           addresses.map((addr) => {
             const selected = selectedAddressId === addr.id;
@@ -192,11 +201,23 @@ export default function CheckoutScreen() {
                   pressed && styles.pressed,
                 ]}
                 onPress={() => fetchAddressesAndPreview(addr.id)}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: selected }}
               >
-                <Text style={styles.addrLabel}>{addr.label}</Text>
-                <Text style={styles.meta}>
-                  {addr.line1}, {addr.city}
-                </Text>
+                <AppIcon
+                  name={selected ? 'radio-button-on' : 'ellipse-outline'}
+                  size={20}
+                  color={selected ? colors.primaryText : colors.textMuted}
+                />
+                <View style={styles.flex}>
+                  <Text style={styles.addrLabel}>
+                    {addr.label}
+                    {addr.isDefault ? ' • Default' : ''}
+                  </Text>
+                  <Text style={styles.meta}>
+                    {addr.line1}, {addr.city}
+                  </Text>
+                </View>
               </Pressable>
             );
           })
@@ -204,39 +225,83 @@ export default function CheckoutScreen() {
       </View>
 
       {preview ? (
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Order Preview</Text>
-          <Text style={styles.restaurant}>{preview.restaurantName}</Text>
-          <Text style={styles.meta}>
-            ETA {preview.etaMinutes} min ({formatEtaBasis(preview.etaBasis)})  •  Cart rev #{preview.cartRevision}
-          </Text>
-          <View style={styles.divider} />
-          {preview.items.map((item) => (
-            <View key={item.dishId} style={styles.row}>
-              <Text style={styles.itemText}>
-                {item.quantity} × {item.name}
-              </Text>
-              <Text style={styles.amount}>{formatPaise(item.lineTotalPaise)}</Text>
+        <>
+          <View style={styles.card}>
+            <View style={styles.sectionHeader}>
+              <View style={styles.stepNum}>
+                <Text style={styles.stepNumText}>2</Text>
+              </View>
+              <Text style={styles.cardTitle}>Order Preview</Text>
             </View>
-          ))}
-          <View style={styles.divider} />
-          <View style={styles.row}>
-            <Text style={styles.totalLabel}>Payable total</Text>
-            <Text style={styles.totalValue}>{formatPaise(preview.pricing.payableTotalPaise)}</Text>
+            <Text style={styles.restaurant}>{preview.restaurantName}</Text>
+            <View style={styles.etaRow}>
+              <AppIcon name="time-outline" size={14} color={colors.primaryText} />
+              <Text style={styles.meta}>
+                ETA {preview.etaMinutes} min ({formatEtaBasis(preview.etaBasis)}) • Cart rev #{preview.cartRevision}
+              </Text>
+            </View>
+            <View style={styles.divider} />
+            {preview.items.map((item) => (
+              <View key={item.dishId} style={styles.row}>
+                <Text style={styles.itemText}>
+                  {item.quantity} × {item.name}
+                </Text>
+                <Text style={styles.amount}>{formatPaise(item.lineTotalPaise)}</Text>
+              </View>
+            ))}
+            <View style={styles.divider} />
+            <View style={styles.row}>
+              <Text style={styles.muted}>Subtotal</Text>
+              <Text style={styles.amount}>{formatPaise(preview.pricing.itemsSubtotalPaise)}</Text>
+            </View>
+            <View style={styles.row}>
+              <Text style={styles.muted}>Packaging & Delivery</Text>
+              <Text style={styles.amount}>
+                {formatPaise(preview.pricing.packagingFeePaise + preview.pricing.deliveryFeePaise)}
+              </Text>
+            </View>
+            <View style={styles.row}>
+              <Text style={styles.muted}>GST (5%)</Text>
+              <Text style={styles.amount}>{formatPaise(preview.pricing.taxPaise)}</Text>
+            </View>
+            <View style={styles.divider} />
+            <View style={styles.row}>
+              <Text style={styles.totalLabel}>Payable total</Text>
+              <Text style={styles.totalValue}>{formatPaise(preview.pricing.payableTotalPaise)}</Text>
+            </View>
           </View>
-          {approvalState.highValueRequired ? (
-            <Text style={styles.highValueNote}>
-              Order is strictly above ₹2,000. A second explicit confirmation step is required in the approval sheet.
-            </Text>
-          ) : null}
 
-          <Pressable
-            style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-            onPress={() => setSheetVisible(true)}
-          >
-            <Text style={styles.primaryBtnText}>Review & Approve Order</Text>
-          </Pressable>
-        </View>
+          <View style={styles.approvalCallout}>
+            <View style={styles.calloutHeader}>
+              <View style={styles.calloutIconWrap}>
+                <AppIcon name="shield-checkmark-outline" size={20} color={colors.primaryText} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={styles.calloutTitle}>Explicit approval required</Text>
+                <Text style={styles.calloutBody}>
+                  No order is placed until you confirm inside the approval sheet below.
+                </Text>
+              </View>
+            </View>
+
+            {approvalState.highValueRequired ? (
+              <View style={styles.highValueNote}>
+                <AppIcon name="warning-outline" size={16} color={colors.warningText} />
+                <Text style={styles.highValueText}>
+                  Order is strictly above ₹2,000. A second explicit confirmation step is required in the approval sheet.
+                </Text>
+              </View>
+            ) : null}
+
+            <AppButton
+              label={`Review & Approve ${formatPaise(preview.pricing.payableTotalPaise)}`}
+              icon="shield-checkmark-outline"
+              size="lg"
+              onPress={() => setSheetVisible(true)}
+              fullWidth
+            />
+          </View>
+        </>
       ) : null}
 
       <ApprovalSheet
@@ -254,36 +319,50 @@ export default function CheckoutScreen() {
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.bg },
-    content: { padding: SPACING.lg, gap: SPACING.md, paddingBottom: SPACING.xxl },
-    center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg, gap: SPACING.sm },
-    loadingText: { fontSize: 14, color: colors.textMuted },
+    content: { padding: SPACE.lg, gap: SPACE.md, paddingBottom: SPACE.xxl },
+    flex: { flex: 1 },
+    center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg, gap: SPACE.sm },
+    loadingText: { ...TYPOGRAPHY.body, color: colors.textMuted },
     card: {
       backgroundColor: colors.surface,
-      borderRadius: RADIUS.lg,
+      borderRadius: RADII.lg,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: SPACING.lg,
-      gap: SPACING.sm,
+      padding: SPACE.lg,
+      gap: SPACE.sm,
+      ...SHADOWS.card,
     },
-    cardTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
-    restaurant: { fontSize: 15, fontWeight: '700', color: colors.text },
-    meta: { fontSize: 12, color: colors.textMuted },
-    emptyAddrBtn: {
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACE.sm,
+      marginBottom: 2,
+    },
+    stepNum: {
+      width: 24,
+      height: 24,
+      borderRadius: 12,
       backgroundColor: colors.primarySoft,
       borderWidth: 1,
       borderColor: colors.primaryBorder,
-      borderRadius: RADIUS.sm,
-      padding: 12,
       alignItems: 'center',
+      justifyContent: 'center',
     },
-    linkText: { fontSize: 13, fontWeight: '700', color: colors.primaryText },
+    stepNumText: { fontSize: 12, fontWeight: '800', color: colors.primaryText },
+    cardTitle: { ...TYPOGRAPHY.subheading, color: colors.text },
+    restaurant: { fontSize: 15.5, fontWeight: '700', color: colors.text },
+    etaRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+    meta: { fontSize: 12, color: colors.textMuted, flexShrink: 1 },
+    muted: { fontSize: 13, color: colors.textMuted },
     addrOption: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACE.md - 2,
       borderWidth: 1,
       borderColor: colors.border,
       backgroundColor: colors.surfaceMuted,
-      borderRadius: RADIUS.sm,
-      padding: 11,
-      gap: 2,
+      borderRadius: RADII.md,
+      padding: SPACE.md,
     },
     addrSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
     addrLabel: { fontSize: 14, fontWeight: '700', color: colors.text },
@@ -292,25 +371,49 @@ function createStyles(colors: ThemeColors) {
     itemText: { fontSize: 14, color: colors.text, flex: 1, paddingRight: 8 },
     amount: { fontSize: 14, color: colors.text, fontVariant: ['tabular-nums'] },
     totalLabel: { fontSize: 15, fontWeight: '700', color: colors.text },
-    totalValue: { fontSize: 16, fontWeight: '800', color: colors.primaryText, fontVariant: ['tabular-nums'] },
+    totalValue: { fontSize: 17, fontWeight: '800', color: colors.primaryText, fontVariant: ['tabular-nums'] },
+    approvalCallout: {
+      backgroundColor: colors.primarySoft,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+      borderRadius: RADII.lg,
+      padding: SPACE.lg,
+      gap: SPACE.md,
+    },
+    calloutHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACE.md,
+    },
+    calloutIconWrap: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    calloutTitle: { ...TYPOGRAPHY.bodyStrong, color: colors.primaryText },
+    calloutBody: { fontSize: 12.5, color: colors.text, lineHeight: 17, marginTop: 1 },
     highValueNote: {
-      fontSize: 12,
-      color: colors.warningText,
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: SPACE.sm,
       backgroundColor: colors.warningSoft,
       borderWidth: 1,
       borderColor: colors.warningBorder,
-      padding: 9,
-      borderRadius: RADIUS.sm,
+      padding: SPACE.md - 2,
+      borderRadius: RADII.sm,
+    },
+    highValueText: {
+      flex: 1,
+      fontSize: 12,
+      color: colors.warningText,
       fontWeight: '600',
+      lineHeight: 17,
     },
-    primaryBtn: {
-      backgroundColor: colors.primary,
-      borderRadius: RADIUS.md,
-      paddingVertical: 14,
-      alignItems: 'center',
-      marginTop: 6,
-    },
-    primaryBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 15 },
     pressed: { opacity: 0.85 },
   });
 }

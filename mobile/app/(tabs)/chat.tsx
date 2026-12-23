@@ -12,7 +12,6 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 import {
   createChatSessionId,
   createForegroundResyncController,
@@ -21,6 +20,7 @@ import {
 } from '../../src/api/chatStream.ts';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { AllergenPromptCard } from '../../src/components/AllergenPromptCard.tsx';
+import { AppIcon } from '../../src/components/AppIcon.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import { ShimmerStatusLine } from '../../src/components/ShimmerStatusLine.tsx';
 import {
@@ -35,7 +35,8 @@ import {
   type ErrorPresentation,
 } from '../../src/errors/errorMap.ts';
 import { toSafePlainText } from '../../src/security/safeText.ts';
-import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
+import { useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
+import { RADII, SHADOWS, SPACE, TOUCH_TARGET } from '../../src/theme/tokens.ts';
 
 interface ChatMessage {
   id: string;
@@ -280,14 +281,15 @@ export default function ChatScreen() {
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={90}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 92 : 76}
     >
       <ScrollView
         ref={scrollRef}
         style={styles.messages}
         contentContainerStyle={styles.messagesContent}
         onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
+        keyboardShouldPersistTaps="handled"
       >
         {needsAllergenProfile ? (
           <AllergenPromptCard onPress={() => router.push('/profile')} />
@@ -307,67 +309,87 @@ export default function ChatScreen() {
 
         {messages.map((msg) => {
           const isActiveAssistant = streaming && msg.role === 'assistant' && msg.id === activeAssistantId;
+          const isUser = msg.role === 'user';
           return (
             <View
               key={msg.id}
-              style={[styles.bubble, msg.role === 'user' ? styles.userBubble : styles.assistantBubble]}
+              style={[styles.messageRow, isUser ? styles.messageRowUser : styles.messageRowAssistant]}
             >
-              {msg.text.length > 0 ? (
-                <Text style={[styles.bubbleText, msg.role === 'user' && styles.userBubbleText]}>
-                  {msg.text}
-                </Text>
+              {!isUser ? (
+                <View style={styles.avatar}>
+                  <AppIcon name="sparkles" size={14} color={colors.primaryText} />
+                </View>
               ) : null}
+              <View style={[styles.bubble, isUser ? styles.userBubble : styles.assistantBubble]}>
+                {msg.text.length > 0 ? (
+                  <Text style={[styles.bubbleText, isUser && styles.userBubbleText]}>
+                    {msg.text}
+                  </Text>
+                ) : null}
 
-              {isActiveAssistant ? <ShimmerStatusLine label={statusText} /> : null}
+                {isActiveAssistant ? <ShimmerStatusLine label={statusText} /> : null}
 
-              {msg.card?.kind === 'cart_updated' ? (
-                <Pressable
-                  style={({ pressed }) => [styles.inlineCard, pressed && styles.pressed]}
-                  onPress={() => router.push('/(tabs)/cart')}
-                >
-                  <View style={styles.inlineCardLeft}>
-                    <Ionicons name="cart-outline" size={16} color={colors.primaryText} />
-                    <Text style={styles.inlineCardTitle}>
-                      Cart updated{msg.card.revision ? ` (rev #${msg.card.revision})` : ''}
-                    </Text>
-                  </View>
-                  <Text style={styles.inlineCardAction}>Open cart</Text>
-                </Pressable>
-              ) : null}
+                {msg.card?.kind === 'cart_updated' ? (
+                  <Pressable
+                    style={({ pressed }) => [styles.inlineCard, pressed && styles.pressed]}
+                    onPress={() => router.push('/(tabs)/cart')}
+                    accessibilityRole="button"
+                  >
+                    <View style={styles.inlineCardLeft}>
+                      <AppIcon name="cart-outline" size={16} color={colors.primaryText} />
+                      <Text style={styles.inlineCardTitle}>
+                        Cart updated{msg.card.revision ? ` (rev #${msg.card.revision})` : ''}
+                      </Text>
+                    </View>
+                    <View style={styles.inlineActionRow}>
+                      <Text style={styles.inlineCardAction}>Open cart</Text>
+                      <AppIcon name="chevron-forward" size={14} color={colors.primaryText} />
+                    </View>
+                  </Pressable>
+                ) : null}
 
-              {msg.card?.kind === 'approval_required' ? (
-                <Pressable
-                  style={({ pressed }) => [styles.inlineCard, styles.approvalCard, pressed && styles.pressed]}
-                  onPress={() => router.push('/checkout')}
-                >
-                  <View style={styles.inlineCardLeft}>
-                    <Ionicons name="shield-checkmark-outline" size={16} color={colors.warningText} />
-                    <Text style={styles.inlineCardTitle}>Explicit approval required</Text>
-                  </View>
-                  <Text style={styles.approvalCardAction}>Review & confirm in Checkout</Text>
-                </Pressable>
-              ) : null}
+                {msg.card?.kind === 'approval_required' ? (
+                  <Pressable
+                    style={({ pressed }) => [styles.inlineCard, styles.approvalCard, pressed && styles.pressed]}
+                    onPress={() => router.push('/checkout')}
+                    accessibilityRole="button"
+                  >
+                    <View style={styles.inlineCardLeft}>
+                      <AppIcon name="shield-checkmark-outline" size={16} color={colors.warningText} />
+                      <Text style={styles.inlineCardTitle}>Explicit approval required</Text>
+                    </View>
+                    <View style={styles.inlineActionRow}>
+                      <Text style={styles.approvalCardAction}>Review in Checkout</Text>
+                      <AppIcon name="chevron-forward" size={14} color={colors.warningText} />
+                    </View>
+                  </Pressable>
+                ) : null}
 
-              {msg.card?.kind === 'order_tracking' ? (
-                <Pressable
-                  style={({ pressed }) => [styles.inlineCard, styles.trackingCard, pressed && styles.pressed]}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/orders/[id]',
-                      params: { id: msg.card!.kind === 'order_tracking' ? msg.card!.orderId : '' },
-                    })
-                  }
-                >
-                  <View style={styles.inlineCardLeft}>
-                    <Ionicons name="bicycle-outline" size={16} color={colors.infoText} />
-                    <Text style={styles.inlineCardTitle}>
-                      Order {msg.card.status}
-                      {msg.card.etaMinutes ? ` • ETA ${msg.card.etaMinutes}m` : ''}
-                    </Text>
-                  </View>
-                  <Text style={styles.trackingCardAction}>Track order</Text>
-                </Pressable>
-              ) : null}
+                {msg.card?.kind === 'order_tracking' ? (
+                  <Pressable
+                    style={({ pressed }) => [styles.inlineCard, styles.trackingCard, pressed && styles.pressed]}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/orders/[id]',
+                        params: { id: msg.card!.kind === 'order_tracking' ? msg.card!.orderId : '' },
+                      })
+                    }
+                    accessibilityRole="button"
+                  >
+                    <View style={styles.inlineCardLeft}>
+                      <AppIcon name="bicycle-outline" size={16} color={colors.infoText} />
+                      <Text style={styles.inlineCardTitle}>
+                        Order {msg.card.status}
+                        {msg.card.etaMinutes ? ` • ETA ${msg.card.etaMinutes}m` : ''}
+                      </Text>
+                    </View>
+                    <View style={styles.inlineActionRow}>
+                      <Text style={styles.trackingCardAction}>Track order</Text>
+                      <AppIcon name="chevron-forward" size={14} color={colors.infoText} />
+                    </View>
+                  </Pressable>
+                ) : null}
+              </View>
             </View>
           );
         })}
@@ -378,21 +400,33 @@ export default function ChatScreen() {
         showsHorizontalScrollIndicator={false}
         style={styles.quickRow}
         contentContainerStyle={styles.quickContent}
+        keyboardShouldPersistTaps="handled"
       >
         <Pressable
-          style={({ pressed }) => [styles.quickChip, styles.newChatChip, streaming && styles.disabled, pressed && !streaming && styles.pressed]}
+          style={({ pressed }) => [
+            styles.quickChip,
+            styles.newChatChip,
+            streaming && styles.disabled,
+            pressed && !streaming && styles.pressed,
+          ]}
           onPress={handleNewChat}
           disabled={streaming}
+          accessibilityRole="button"
         >
-          <Ionicons name="add-circle-outline" size={14} color={colors.primaryText} />
+          <AppIcon name="add-circle-outline" size={14} color={colors.primaryText} />
           <Text style={styles.newChatText}>New chat</Text>
         </Pressable>
         {QUICK_REPLIES.map((prompt) => (
           <Pressable
             key={prompt}
-            style={({ pressed }) => [styles.quickChip, streaming && styles.disabled, pressed && !streaming && styles.pressed]}
+            style={({ pressed }) => [
+              styles.quickChip,
+              streaming && styles.disabled,
+              pressed && !streaming && styles.pressed,
+            ]}
             onPress={() => sendMessage(prompt)}
             disabled={streaming}
+            accessibilityRole="button"
           >
             <Text style={styles.quickText}>{prompt}</Text>
           </Pressable>
@@ -404,7 +438,7 @@ export default function ChatScreen() {
           style={styles.input}
           value={input}
           onChangeText={setInput}
-          placeholder="Ask Genie for dishes or cart..."
+          placeholder="Ask Genie for safe dishes or cart..."
           placeholderTextColor={colors.textMuted}
           editable={!streaming}
           returnKeyType="send"
@@ -414,6 +448,8 @@ export default function ChatScreen() {
           <Pressable
             style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
             onPress={handleCancel}
+            accessibilityRole="button"
+            accessibilityLabel="Stop response"
           >
             <ActivityIndicator size="small" color={colors.textInverse} />
             <Text style={styles.sendText}>Stop</Text>
@@ -427,9 +463,10 @@ export default function ChatScreen() {
             ]}
             onPress={() => sendMessage(input)}
             disabled={!input.trim()}
+            accessibilityRole="button"
+            accessibilityLabel="Send message"
           >
-            <Ionicons name="send" size={15} color={colors.textInverse} />
-            <Text style={styles.sendText}>Send</Text>
+            <AppIcon name="send" size={16} color={colors.textInverse} />
           </Pressable>
         )}
       </View>
@@ -441,22 +478,45 @@ function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.bg },
     messages: { flex: 1 },
-    messagesContent: { padding: SPACING.lg, gap: 10, paddingBottom: SPACING.xl },
+    messagesContent: { padding: SPACE.lg, gap: SPACE.md, paddingBottom: SPACE.xl },
+    messageRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: SPACE.sm,
+    },
+    messageRowUser: {
+      justifyContent: 'flex-end',
+    },
+    messageRowAssistant: {
+      justifyContent: 'flex-start',
+    },
+    avatar: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: colors.primarySoft,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 2,
+    },
     bubble: {
-      borderRadius: RADIUS.xl - 2,
-      padding: SPACING.md + 1,
-      maxWidth: '90%',
-      gap: SPACING.sm,
+      borderRadius: RADII.lg,
+      padding: SPACE.md + 1,
+      maxWidth: '84%',
+      gap: SPACE.sm,
     },
     userBubble: {
-      alignSelf: 'flex-end',
       backgroundColor: colors.primary,
+      borderBottomRightRadius: 4,
     },
     assistantBubble: {
-      alignSelf: 'flex-start',
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.border,
+      borderBottomLeftRadius: 4,
+      ...SHADOWS.card,
     },
     bubbleText: { fontSize: 15, color: colors.text, lineHeight: 21 },
     userBubbleText: { color: colors.textInverse },
@@ -464,19 +524,19 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.primaryBorder,
       backgroundColor: colors.primarySoft,
-      borderRadius: RADIUS.sm + 1,
+      borderRadius: RADII.sm,
       padding: 10,
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      gap: 10,
-      flexWrap: 'wrap',
+      gap: 6,
     },
     inlineCardLeft: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      flexShrink: 1,
+    },
+    inlineActionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
     },
     approvalCard: {
       borderColor: colors.warningBorder,
@@ -491,33 +551,34 @@ function createStyles(colors: ThemeColors) {
     approvalCardAction: { fontSize: 12, fontWeight: '700', color: colors.warningText },
     trackingCardAction: { fontSize: 12, fontWeight: '700', color: colors.infoText },
     quickRow: {
-      maxHeight: 48,
+      maxHeight: 50,
       borderTopWidth: 1,
       borderTopColor: colors.border,
       backgroundColor: colors.surface,
     },
-    quickContent: { paddingHorizontal: SPACING.md, alignItems: 'center', gap: SPACING.sm },
+    quickContent: { paddingHorizontal: SPACE.md, alignItems: 'center', gap: SPACE.sm },
     quickChip: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
+      gap: 5,
       backgroundColor: colors.surfaceMuted,
       borderWidth: 1,
       borderColor: colors.border,
-      paddingHorizontal: 11,
+      paddingHorizontal: 12,
       paddingVertical: 7,
-      borderRadius: RADIUS.pill,
+      borderRadius: RADII.pill,
     },
     newChatChip: {
       backgroundColor: colors.primarySoft,
       borderColor: colors.primaryBorder,
     },
     newChatText: { fontSize: 12, color: colors.primaryText, fontWeight: '700' },
-    quickText: { fontSize: 12, color: colors.text, fontWeight: '500' },
+    quickText: { fontSize: 12, color: colors.text, fontWeight: '600' },
     composer: {
       flexDirection: 'row',
-      padding: 10,
-      gap: SPACING.sm,
+      alignItems: 'center',
+      padding: SPACE.sm + 2,
+      gap: SPACE.sm,
       backgroundColor: colors.surface,
       borderTopWidth: 1,
       borderTopColor: colors.border,
@@ -525,33 +586,34 @@ function createStyles(colors: ThemeColors) {
     input: {
       flex: 1,
       borderWidth: 1,
-      borderColor: colors.border,
+      borderColor: colors.borderStrong,
       backgroundColor: colors.surfaceMuted,
-      borderRadius: RADIUS.md,
-      paddingHorizontal: 12,
+      borderRadius: RADII.pill,
+      paddingHorizontal: SPACE.lg,
       paddingVertical: 10,
-      fontSize: 14,
+      minHeight: TOUCH_TARGET,
+      fontSize: 14.5,
       color: colors.text,
     },
     sendBtn: {
-      flexDirection: 'row',
-      gap: 6,
+      width: TOUCH_TARGET,
+      height: TOUCH_TARGET,
+      borderRadius: TOUCH_TARGET / 2,
       backgroundColor: colors.primary,
-      borderRadius: RADIUS.md,
-      paddingHorizontal: 15,
       justifyContent: 'center',
       alignItems: 'center',
     },
     cancelBtn: {
       flexDirection: 'row',
       gap: 6,
+      minHeight: TOUCH_TARGET,
       backgroundColor: colors.danger,
-      borderRadius: RADIUS.md,
-      paddingHorizontal: 13,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 14,
       justifyContent: 'center',
       alignItems: 'center',
     },
-    sendText: { color: colors.textInverse, fontWeight: '700', fontSize: 14 },
+    sendText: { color: colors.textInverse, fontWeight: '700', fontSize: 13.5 },
     pressed: { opacity: 0.85 },
     disabled: { opacity: 0.45 },
   });

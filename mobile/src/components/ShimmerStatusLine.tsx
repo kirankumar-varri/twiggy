@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../theme/colors.ts';
+import { AppIcon } from './AppIcon.tsx';
+import { useThemeColors, type ThemeColors } from '../theme/colors.ts';
+import { RADII, SPACE } from '../theme/tokens.ts';
 
 /**
  * Single warm plain-language shimmering status line shown while an assistant
@@ -63,7 +64,7 @@ export function ShimmerStatusLine({ label }: { label: string }) {
     <View style={styles.container} accessibilityRole="text" accessibilityLiveRegion="polite">
       <View style={styles.labelRow}>
         <Animated.View style={{ opacity: textOpacity }}>
-          <Ionicons name="sparkles-outline" size={14} color={colors.primaryText} />
+          <AppIcon name="sparkles-outline" size={14} color={colors.primaryText} />
         </Animated.View>
         <Animated.Text style={[styles.label, { opacity: textOpacity }]}>{label}…</Animated.Text>
       </View>
@@ -83,7 +84,7 @@ function createStyles(colors: ThemeColors) {
     labelRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: SPACING.sm - 2,
+      gap: SPACE.xs + 2,
     },
     label: {
       fontSize: 13,
@@ -94,14 +95,14 @@ function createStyles(colors: ThemeColors) {
     track: {
       height: 4,
       width: 196,
-      borderRadius: RADIUS.pill,
+      borderRadius: RADII.pill,
       backgroundColor: colors.shimmerBase,
       overflow: 'hidden',
     },
     highlight: {
       width: 96,
       height: '100%',
-      borderRadius: RADIUS.pill,
+      borderRadius: RADII.pill,
       backgroundColor: colors.shimmerHighlight,
       opacity: 0.95,
     },

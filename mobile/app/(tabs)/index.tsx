@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   Pressable,
   RefreshControl,
@@ -11,9 +10,11 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { AllergenPromptCard } from '../../src/components/AllergenPromptCard.tsx';
+import { AppButton } from '../../src/components/AppButton.tsx';
+import { AppIcon } from '../../src/components/AppIcon.tsx';
+import { getRestaurantMonogram } from '../../src/components/DietBadge.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import { formatEtaBasis } from '../../src/domain/format.ts';
 import {
@@ -25,10 +26,58 @@ import {
 import type { Restaurant } from '../../src/graphql/types.ts';
 import { toSafePlainText } from '../../src/security/safeText.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
-import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
+import { useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
+import { RADII, SHADOWS, SPACE, TOUCH_TARGET, TYPOGRAPHY } from '../../src/theme/tokens.ts';
 
 const CUISINES = ['All', 'South Indian', 'North Indian', 'Biryani', 'Seafood', 'Chinese', 'Desserts'];
 const SEARCH_RESTAURANTS_LIMIT = 10;
+
+function getMonogramTone(colors: ThemeColors, cuisine: string): { bg: string; fg: string; border: string } {
+  const key = cuisine.toLowerCase();
+  if (key.includes('south') || key.includes('veg')) {
+    return { bg: colors.vegSoft, fg: colors.vegText, border: colors.vegBorder };
+  }
+  if (key.includes('sea')) {
+    return { bg: colors.infoSoft, fg: colors.infoText, border: colors.infoBorder };
+  }
+  if (key.includes('dessert')) {
+    return { bg: colors.eggSoft, fg: colors.eggText, border: colors.eggBorder };
+  }
+  if (key.includes('biryani') || key.includes('chinese')) {
+    return { bg: colors.nonVegSoft, fg: colors.nonVegText, border: colors.nonVegBorder };
+  }
+  return { bg: colors.primarySoft, fg: colors.primaryText, border: colors.primaryBorder };
+}
+
+function RestaurantSkeletonCard({ colors }: { colors: ThemeColors }) {
+  return (
+    <View
+      style={{
+        backgroundColor: colors.surface,
+        borderRadius: RADII.lg,
+        borderWidth: 1,
+        borderColor: colors.border,
+        padding: SPACE.lg,
+        flexDirection: 'row',
+        gap: SPACE.md,
+      }}
+    >
+      <View
+        style={{
+          width: 60,
+          height: 60,
+          borderRadius: RADII.md,
+          backgroundColor: colors.shimmerBase,
+        }}
+      />
+      <View style={{ flex: 1, gap: 8 }}>
+        <View style={{ height: 16, width: '65%', borderRadius: 6, backgroundColor: colors.shimmerBase }} />
+        <View style={{ height: 12, width: '85%', borderRadius: 6, backgroundColor: colors.shimmerBase }} />
+        <View style={{ height: 12, width: '50%', borderRadius: 6, backgroundColor: colors.shimmerBase }} />
+      </View>
+    </View>
+  );
+}
 
 export default function DiscoveryScreen() {
   const { client, cache, user } = useApp();
@@ -96,6 +145,16 @@ export default function DiscoveryScreen() {
     loadRestaurants();
   }, [loadRestaurants]);
 
+  const hasActiveFilters = Boolean(query.trim()) || cuisine !== 'All' || openOnly || vegOnly || jainOnly;
+
+  const clearFilters = () => {
+    setQuery('');
+    setCuisine('All');
+    setOpenOnly(false);
+    setVegOnly(false);
+    setJainOnly(false);
+  };
+
   const needsAllergenProfile = user?.allergenProfileCompleted === false;
 
   const listHeader = (
@@ -111,9 +170,25 @@ export default function DiscoveryScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.topBar}>
+      <View style={styles.topHeader}>
+        <View style={styles.locationRow}>
+          <AppIcon name="location-outline" size={16} color={colors.primaryText} />
+          <Text style={styles.locationText}>{user?.city || 'Nearby kitchens'}</Text>
+        </View>
+        <Pressable
+          style={({ pressed }) => [styles.profileBtn, pressed && styles.pressed]}
+          onPress={() => router.push('/profile')}
+          accessibilityLabel="Open profile and diet preferences"
+          accessibilityRole="button"
+        >
+          <AppIcon name="person-circle-outline" size={17} color={colors.primaryText} />
+          <Text style={styles.profileBtnText}>{user?.diet ?? 'Profile'}</Text>
+        </Pressable>
+      </View>
+
+      <View style={styles.searchRow}>
         <View style={styles.searchWrap}>
-          <Ionicons name="search-outline" size={18} color={colors.textMuted} />
+          <AppIcon name="search-outline" size={18} color={colors.textMuted} />
           <TextInput
             style={styles.search}
             value={query}
@@ -124,19 +199,16 @@ export default function DiscoveryScreen() {
             placeholderTextColor={colors.textMuted}
           />
           {query.length > 0 ? (
-            <Pressable onPress={() => setQuery('')} hitSlop={8}>
-              <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+            <Pressable
+              onPress={() => setQuery('')}
+              hitSlop={10}
+              accessibilityLabel="Clear search query"
+              accessibilityRole="button"
+            >
+              <AppIcon name="close-circle" size={18} color={colors.textMuted} />
             </Pressable>
           ) : null}
         </View>
-        <Pressable
-          style={({ pressed }) => [styles.profileBtn, pressed && styles.pressed]}
-          onPress={() => router.push('/profile')}
-          accessibilityLabel="Open profile and diet preferences"
-        >
-          <Ionicons name="person-circle-outline" size={16} color={colors.primaryText} />
-          <Text style={styles.profileBtnText}>{user?.diet ?? 'Profile'}</Text>
-        </Pressable>
       </View>
 
       <View style={styles.filtersWrap}>
@@ -149,20 +221,36 @@ export default function DiscoveryScreen() {
             style={({ pressed }) => [styles.chip, openOnly && styles.chipActive, pressed && styles.pressed]}
             onPress={() => setOpenOnly((v) => !v)}
           >
+            <AppIcon
+              name="time-outline"
+              size={14}
+              color={openOnly ? colors.textInverse : colors.textMuted}
+            />
             <Text style={[styles.chipText, openOnly && styles.chipTextActive]}>Open now</Text>
           </Pressable>
           <Pressable
-            style={({ pressed }) => [styles.chip, vegOnly && styles.chipActive, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.chip, vegOnly && styles.chipVegActive, pressed && styles.pressed]}
             onPress={() => setVegOnly((v) => !v)}
           >
+            <AppIcon
+              name="leaf-outline"
+              size={14}
+              color={vegOnly ? colors.textInverse : colors.vegText}
+            />
             <Text style={[styles.chipText, vegOnly && styles.chipTextActive]}>Veg only</Text>
           </Pressable>
           <Pressable
-            style={({ pressed }) => [styles.chip, jainOnly && styles.chipActive, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.chip, jainOnly && styles.chipJainActive, pressed && styles.pressed]}
             onPress={() => setJainOnly((v) => !v)}
           >
+            <AppIcon
+              name="sparkles-outline"
+              size={13}
+              color={jainOnly ? colors.textInverse : colors.jainText}
+            />
             <Text style={[styles.chipText, jainOnly && styles.chipTextActive]}>Jain</Text>
           </Pressable>
+          <View style={styles.chipDivider} />
           {CUISINES.map((item) => {
             const active = cuisine === item;
             return (
@@ -179,15 +267,15 @@ export default function DiscoveryScreen() {
       </View>
 
       {loading && restaurants.length === 0 ? (
-        <View style={styles.center}>
+        <ScrollView contentContainerStyle={styles.listContent}>
           {needsAllergenProfile ? (
-            <View style={styles.loadingPrompt}>
-              <AllergenPromptCard onPress={() => router.push('/profile')} />
-            </View>
+            <AllergenPromptCard onPress={() => router.push('/profile')} />
           ) : null}
-          <ActivityIndicator color={colors.primaryText} size="large" />
+          <RestaurantSkeletonCard colors={colors} />
+          <RestaurantSkeletonCard colors={colors} />
+          <RestaurantSkeletonCard colors={colors} />
           <Text style={styles.loadingText}>Finding nearby kitchens…</Text>
-        </View>
+        </ScrollView>
       ) : (
         <FlatList
           data={restaurants}
@@ -204,48 +292,108 @@ export default function DiscoveryScreen() {
           contentContainerStyle={styles.listContent}
           ListEmptyComponent={
             <View style={styles.emptyCard}>
-              <Ionicons name="restaurant-outline" size={32} color={colors.textMuted} />
+              <View style={styles.emptyIconCircle}>
+                <AppIcon name="restaurant-outline" size={28} color={colors.primaryText} />
+              </View>
               <Text style={styles.emptyTitle}>No matching kitchens</Text>
               <Text style={styles.emptyText}>Try clearing a filter or searching another cuisine.</Text>
+              {hasActiveFilters ? (
+                <AppButton
+                  label="Clear filters"
+                  variant="secondary"
+                  size="sm"
+                  icon="refresh-outline"
+                  onPress={clearFilters}
+                />
+              ) : null}
             </View>
           }
-          renderItem={({ item }) => (
-            <Pressable
-              style={({ pressed }) => [
-                styles.card,
-                !item.isOpen && styles.cardClosed,
-                pressed && styles.pressed,
-              ]}
-              onPress={() => router.push({ pathname: '/restaurant/[id]', params: { id: item.id } })}
-            >
-              <View style={styles.cardHeader}>
-                <Text style={styles.cardTitle}>{item.name}</Text>
-                <View style={[styles.statusBadge, item.isOpen ? styles.openBadge : styles.closedBadge]}>
-                  <Text style={[styles.statusText, item.isOpen ? styles.openText : styles.closedText]}>
-                    {item.isOpen ? 'Open' : 'Closed'}
-                  </Text>
+          renderItem={({ item }) => {
+            const tone = getMonogramTone(colors, item.cuisine);
+            const isVegCuisine = item.cuisine.toLowerCase().includes('veg');
+            return (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.card,
+                  !item.isOpen && styles.cardClosed,
+                  pressed && styles.cardPressed,
+                ]}
+                onPress={() => router.push({ pathname: '/restaurant/[id]', params: { id: item.id } })}
+                accessibilityRole="button"
+                accessibilityLabel={`${item.name}, ${item.cuisine}, ${item.isOpen ? 'Open' : 'Closed'}, rating ${item.rating.toFixed(1)}`}
+              >
+                <View style={styles.cardTopRow}>
+                  <View
+                    style={[
+                      styles.monogramTile,
+                      { backgroundColor: tone.bg, borderColor: tone.border },
+                    ]}
+                  >
+                    <Text style={[styles.monogramText, { color: tone.fg }]}>
+                      {getRestaurantMonogram(item.name)}
+                    </Text>
+                    <View
+                      style={[
+                        styles.openDot,
+                        { backgroundColor: item.isOpen ? colors.success : colors.danger, borderColor: colors.surface },
+                      ]}
+                    />
+                  </View>
+
+                  <View style={styles.cardMain}>
+                    <View style={styles.titleRow}>
+                      <Text style={styles.cardTitle} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <View style={styles.ratingBadge}>
+                        <AppIcon name="star" size={11} color={colors.ratingText} />
+                        <Text style={styles.ratingText}>{item.rating.toFixed(1)}</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.tagRow}>
+                      <View style={styles.cuisinePill}>
+                        <Text style={styles.cuisinePillText}>{item.cuisine}</Text>
+                      </View>
+                      <Text style={styles.metaDot}>•</Text>
+                      <Text style={styles.priceBand}>{'₹'.repeat(Math.max(1, item.priceBand))}</Text>
+                      {isVegCuisine ? (
+                        <>
+                          <Text style={styles.metaDot}>•</Text>
+                          <Text style={styles.vegHint}>Veg</Text>
+                        </>
+                      ) : null}
+                      {!item.isOpen ? (
+                        <View style={styles.closedBadge}>
+                          <Text style={styles.closedText}>Closed</Text>
+                        </View>
+                      ) : null}
+                    </View>
+
+                    <View style={styles.etaRow}>
+                      <AppIcon name="time-outline" size={13} color={colors.primaryText} />
+                      <Text style={styles.etaText}>
+                        {item.etaMinutes} min
+                      </Text>
+                      <Text style={styles.etaBasis}>
+                        • {formatEtaBasis(item.etaBasis)} • {item.openHours}
+                      </Text>
+                    </View>
+                  </View>
                 </View>
-              </View>
 
-              <Text style={styles.meta}>
-                {item.cuisine}  •  {item.city}  •  ★ {item.rating.toFixed(1)}  •  {'₹'.repeat(Math.max(1, item.priceBand))}
-              </Text>
-
-              <Text style={styles.eta}>
-                ETA {item.etaMinutes} min ({formatEtaBasis(item.etaBasis)})  •  {item.openHours}
-              </Text>
-
-              <Text style={styles.desc} numberOfLines={2}>
-                {toSafePlainText(item.untrustedDescription, 140)}
-              </Text>
-              {item.descriptionFlagged ? (
-                <View style={styles.flagRow}>
-                  <Ionicons name="shield-outline" size={12} color={colors.warningText} />
-                  <Text style={styles.flagNotice}>Description filtered for plain-text display</Text>
-                </View>
-              ) : null}
-            </Pressable>
-          )}
+                <Text style={styles.desc} numberOfLines={2}>
+                  {toSafePlainText(item.untrustedDescription, 140)}
+                </Text>
+                {item.descriptionFlagged ? (
+                  <View style={styles.flagRow}>
+                    <AppIcon name="shield-outline" size={12} color={colors.warningText} />
+                    <Text style={styles.flagNotice}>Description filtered for plain-text display</Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          }}
         />
       )}
     </View>
@@ -255,30 +403,21 @@ export default function DiscoveryScreen() {
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.bg },
-    topBar: {
+    topHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: SPACING.sm,
-      paddingHorizontal: SPACING.lg,
-      paddingTop: SPACING.md,
-      paddingBottom: SPACING.sm,
+      justifyContent: 'space-between',
+      paddingHorizontal: SPACE.lg,
+      paddingTop: SPACE.md,
+      paddingBottom: SPACE.xs + 2,
     },
-    searchWrap: {
-      flex: 1,
+    locationRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: SPACING.sm,
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: RADIUS.md,
-      paddingHorizontal: SPACING.md,
-      minHeight: 44,
+      gap: 5,
     },
-    search: {
-      flex: 1,
-      paddingVertical: 10,
-      fontSize: 15,
+    locationText: {
+      ...TYPOGRAPHY.label,
       color: colors.text,
     },
     profileBtn: {
@@ -288,72 +427,198 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.primarySoft,
       borderWidth: 1,
       borderColor: colors.primaryBorder,
-      borderRadius: RADIUS.md,
-      paddingHorizontal: 11,
-      minHeight: 44,
-      justifyContent: 'center',
+      borderRadius: RADII.pill,
+      paddingHorizontal: SPACE.md,
+      paddingVertical: 6,
+      minHeight: 34,
     },
     profileBtnText: { color: colors.primaryText, fontWeight: '700', fontSize: 12 },
+    searchRow: {
+      paddingHorizontal: SPACE.lg,
+      paddingBottom: SPACE.sm + 2,
+    },
+    searchWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACE.sm,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: RADII.md,
+      paddingHorizontal: SPACE.md,
+      minHeight: TOUCH_TARGET + 2,
+      ...SHADOWS.card,
+    },
+    search: {
+      flex: 1,
+      paddingVertical: 10,
+      fontSize: 15,
+      color: colors.text,
+    },
     filtersWrap: {
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
-      paddingBottom: SPACING.sm + 2,
-      marginBottom: SPACING.xs,
+      paddingBottom: SPACE.sm + 2,
     },
     filtersContent: {
-      paddingHorizontal: SPACING.lg,
-      paddingTop: 2,
-      gap: SPACING.sm,
+      paddingHorizontal: SPACE.lg,
+      gap: SPACE.sm,
       alignItems: 'center',
     },
+    chipDivider: {
+      width: 1,
+      height: 20,
+      backgroundColor: colors.border,
+    },
     chip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
       paddingHorizontal: 13,
       paddingVertical: 7,
-      borderRadius: RADIUS.pill,
+      borderRadius: RADII.pill,
       borderWidth: 1,
       borderColor: colors.border,
       backgroundColor: colors.surface,
     },
     chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-    chipText: { fontSize: 13, color: colors.text, fontWeight: '500' },
+    chipVegActive: { backgroundColor: colors.veg, borderColor: colors.veg },
+    chipJainActive: { backgroundColor: colors.jain, borderColor: colors.jain },
+    chipText: { fontSize: 13, color: colors.text, fontWeight: '600' },
     chipTextActive: { color: colors.textInverse, fontWeight: '700' },
-    headerStack: { gap: SPACING.md, marginBottom: SPACING.xs },
-    listContent: { padding: SPACING.lg, gap: SPACING.md, paddingBottom: SPACING.xxl },
-    center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: SPACING.xxl, gap: SPACING.md },
-    loadingPrompt: { width: '100%', marginBottom: SPACING.sm },
-    loadingText: { fontSize: 14, color: colors.textMuted, fontWeight: '500' },
+    headerStack: { gap: SPACE.md, marginBottom: SPACE.xs },
+    listContent: { padding: SPACE.lg, gap: SPACE.md, paddingBottom: SPACE.xxl },
+    loadingText: { fontSize: 13, color: colors.textMuted, fontWeight: '500', textAlign: 'center', marginTop: 4 },
     emptyCard: {
       backgroundColor: colors.surface,
-      borderRadius: RADIUS.xl,
+      borderRadius: RADII.xl,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: SPACING.xxl,
+      padding: SPACE.xxl,
       alignItems: 'center',
-      gap: SPACING.sm,
+      gap: SPACE.sm + 2,
     },
-    emptyTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
-    emptyText: { fontSize: 13, color: colors.textMuted, textAlign: 'center' },
+    emptyIconCircle: {
+      width: 56,
+      height: 56,
+      borderRadius: 28,
+      backgroundColor: colors.primarySoft,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    emptyTitle: { ...TYPOGRAPHY.subheading, color: colors.text },
+    emptyText: { ...TYPOGRAPHY.body, color: colors.textMuted, textAlign: 'center' },
     card: {
       backgroundColor: colors.surface,
-      borderRadius: RADIUS.lg,
-      padding: SPACING.lg,
+      borderRadius: RADII.lg,
+      padding: SPACE.lg - 2,
       borderWidth: 1,
       borderColor: colors.border,
-      gap: 6,
+      gap: SPACE.sm,
+      ...SHADOWS.card,
     },
     cardClosed: { opacity: 0.72 },
-    cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    cardTitle: { fontSize: 16, fontWeight: '700', color: colors.text, flex: 1, paddingRight: 8 },
-    statusBadge: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: RADIUS.pill },
-    openBadge: { backgroundColor: colors.successSoft, borderWidth: 1, borderColor: colors.successBorder },
-    closedBadge: { backgroundColor: colors.dangerSoft, borderWidth: 1, borderColor: colors.dangerBorder },
-    statusText: { fontSize: 11, fontWeight: '700' },
-    openText: { color: colors.successText },
-    closedText: { color: colors.dangerText },
-    meta: { fontSize: 13, color: colors.textMuted },
-    eta: { fontSize: 13, fontWeight: '600', color: colors.text },
+    cardPressed: { opacity: 0.9, transform: [{ scale: 0.992 }] },
+    cardTopRow: {
+      flexDirection: 'row',
+      gap: SPACE.md,
+      alignItems: 'flex-start',
+    },
+    monogramTile: {
+      width: 58,
+      height: 58,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    monogramText: {
+      fontSize: 19,
+      fontWeight: '800',
+      letterSpacing: 0.6,
+    },
+    openDot: {
+      position: 'absolute',
+      right: -3,
+      bottom: -3,
+      width: 13,
+      height: 13,
+      borderRadius: 6.5,
+      borderWidth: 2,
+    },
+    cardMain: {
+      flex: 1,
+      gap: 4,
+    },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACE.sm,
+    },
+    cardTitle: {
+      ...TYPOGRAPHY.subheading,
+      color: colors.text,
+      flex: 1,
+    },
+    ratingBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      backgroundColor: colors.ratingBg,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+      borderRadius: RADII.xs,
+    },
+    ratingText: {
+      color: colors.ratingText,
+      fontSize: 11.5,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    tagRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 5,
+    },
+    cuisinePill: {
+      backgroundColor: colors.surfaceMuted,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: RADII.xs,
+    },
+    cuisinePillText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    metaDot: { fontSize: 11, color: colors.textMuted },
+    priceBand: { fontSize: 12, fontWeight: '700', color: colors.text },
+    vegHint: { fontSize: 11, fontWeight: '700', color: colors.vegText },
+    closedBadge: {
+      backgroundColor: colors.dangerSoft,
+      borderWidth: 1,
+      borderColor: colors.dangerBorder,
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+      borderRadius: RADII.xs,
+    },
+    closedText: { fontSize: 10.5, fontWeight: '700', color: colors.dangerText },
+    etaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      flexWrap: 'wrap',
+    },
+    etaText: { fontSize: 12.5, fontWeight: '700', color: colors.text },
+    etaBasis: { fontSize: 12, color: colors.textMuted, flexShrink: 1 },
     desc: { fontSize: 13, color: colors.textMuted, lineHeight: 18 },
-    flagRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+    flagRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     flagNotice: { fontSize: 11, color: colors.warningText, fontWeight: '600' },
     pressed: { opacity: 0.85 },
   });
