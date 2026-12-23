@@ -268,13 +268,56 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 		httpx.RequestID,
 		httpx.Recover(logger),
 		httpx.SecurityHeaders,
-		httpx.CORS(cfg.AllowedOrigins),
+		mcpScopedCORS(cfg.AllowedOrigins, mcpAllowedOrigins),
 		httpx.BodyLimit(cfg.MaxBodyBytes),
 		ipLimiter.Middleware,
 	)
 
 	deps.handler = handler
 	return deps, nil
+}
+
+// mcpScopedCORS applies mcpOrigins only to /mcp and RFC 9728 metadata routes so
+// hosted OAuth connectors (e.g. exact https://chatgpt.com, https://claude.ai) can
+// complete CORS preflight without widening CORS on /graphql, /agent/stream, or /api/me.
+func mcpScopedCORS(baseOrigins, mcpOrigins []string) func(http.Handler) http.Handler {
+	baseMW := httpx.CORS(baseOrigins)
+	mcpSet := make(map[string]bool, len(mcpOrigins))
+	for _, o := range mcpOrigins {
+		if t := strings.ToLower(strings.TrimSpace(o)); t != "" {
+			mcpSet[t] = true
+		}
+	}
+	return func(next http.Handler) http.Handler {
+		baseHandler := baseMW(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p := r.URL.Path
+			if p != "/mcp" && p != "/.well-known/oauth-protected-resource" && p != "/.well-known/oauth-protected-resource/mcp" {
+				baseHandler.ServeHTTP(w, r)
+				return
+			}
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			allowed := origin != "" && mcpSet[strings.ToLower(origin)]
+			if allowed {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Vary", "Origin")
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id, X-Request-Id")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+				w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, WWW-Authenticate")
+			}
+			if r.Method == http.MethodOptions {
+				if origin != "" && !allowed {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusForbidden)
+					_ = json.NewEncoder(w).Encode(domain.NewError(domain.ErrForbidden, "origin not allowed"))
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func healthzHandler(ping func(context.Context) error) http.HandlerFunc {

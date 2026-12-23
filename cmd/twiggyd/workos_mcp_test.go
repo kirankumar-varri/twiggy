@@ -226,6 +226,79 @@ func TestWorkOSDiscoveryAndHeaderToggle(t *testing.T) {
 			}
 		}
 
+		// Preflight OPTIONS and GET on RFC 9728 metadata + OPTIONS on /mcp must allow exact connector origins.
+		for _, allowedOrigin := range []string{"https://chatgpt.com", "https://claude.ai"} {
+			reqMetaOpt, _ := http.NewRequest(http.MethodOptions, srv.URL+"/.well-known/oauth-protected-resource/mcp", nil)
+			reqMetaOpt.Header.Set("Origin", allowedOrigin)
+			reqMetaOpt.Header.Set("Access-Control-Request-Method", "GET")
+			respMetaOpt, err := http.DefaultClient.Do(reqMetaOpt)
+			if err != nil {
+				t.Fatalf("OPTIONS metadata origin %s: %v", allowedOrigin, err)
+			}
+			_ = respMetaOpt.Body.Close()
+			if respMetaOpt.StatusCode != http.StatusNoContent || respMetaOpt.Header.Get("Access-Control-Allow-Origin") != allowedOrigin {
+				t.Fatalf("OPTIONS metadata origin %s: got status=%d acao=%q, want 204 %q", allowedOrigin, respMetaOpt.StatusCode, respMetaOpt.Header.Get("Access-Control-Allow-Origin"), allowedOrigin)
+			}
+
+			reqMetaGet, _ := http.NewRequest(http.MethodGet, srv.URL+"/.well-known/oauth-protected-resource/mcp", nil)
+			reqMetaGet.Header.Set("Origin", allowedOrigin)
+			respMetaGet, err := http.DefaultClient.Do(reqMetaGet)
+			if err != nil {
+				t.Fatalf("GET metadata origin %s: %v", allowedOrigin, err)
+			}
+			_ = respMetaGet.Body.Close()
+			if respMetaGet.StatusCode != http.StatusOK || respMetaGet.Header.Get("Access-Control-Allow-Origin") != allowedOrigin {
+				t.Fatalf("GET metadata origin %s: got status=%d acao=%q, want 200 %q", allowedOrigin, respMetaGet.StatusCode, respMetaGet.Header.Get("Access-Control-Allow-Origin"), allowedOrigin)
+			}
+
+			reqMCPOpt, _ := http.NewRequest(http.MethodOptions, srv.URL+"/mcp", nil)
+			reqMCPOpt.Header.Set("Origin", allowedOrigin)
+			reqMCPOpt.Header.Set("Access-Control-Request-Method", "POST")
+			reqMCPOpt.Header.Set("Access-Control-Request-Headers", "authorization,content-type,mcp-session-id,mcp-protocol-version")
+			respMCPOpt, err := http.DefaultClient.Do(reqMCPOpt)
+			if err != nil {
+				t.Fatalf("OPTIONS /mcp origin %s: %v", allowedOrigin, err)
+			}
+			_ = respMCPOpt.Body.Close()
+			acah := strings.ToLower(respMCPOpt.Header.Get("Access-Control-Allow-Headers"))
+			if respMCPOpt.StatusCode != http.StatusNoContent || respMCPOpt.Header.Get("Access-Control-Allow-Origin") != allowedOrigin {
+				t.Fatalf("OPTIONS /mcp origin %s: got status=%d acao=%q, want 204 %q", allowedOrigin, respMCPOpt.StatusCode, respMCPOpt.Header.Get("Access-Control-Allow-Origin"), allowedOrigin)
+			}
+			if !strings.Contains(acah, "mcp-session-id") || !strings.Contains(acah, "mcp-protocol-version") {
+				t.Fatalf("OPTIONS /mcp origin %s: Access-Control-Allow-Headers=%q missing mcp-session-id or mcp-protocol-version", allowedOrigin, acah)
+			}
+		}
+
+		// Lookalike and arbitrary origins remain forbidden on OPTIONS /mcp and metadata.
+		for _, blockedOrigin := range []string{"https://chatgpt.com.evil.example", "https://evil.example"} {
+			for _, path := range []string{"/mcp", "/.well-known/oauth-protected-resource/mcp"} {
+				reqOpt, _ := http.NewRequest(http.MethodOptions, srv.URL+path, nil)
+				reqOpt.Header.Set("Origin", blockedOrigin)
+				reqOpt.Header.Set("Access-Control-Request-Method", "POST")
+				respOpt, err := http.DefaultClient.Do(reqOpt)
+				if err != nil {
+					t.Fatalf("OPTIONS %s origin %s: %v", path, blockedOrigin, err)
+				}
+				_ = respOpt.Body.Close()
+				if respOpt.StatusCode != http.StatusForbidden {
+					t.Fatalf("OPTIONS %s origin %s: expected 403, got %d", path, blockedOrigin, respOpt.StatusCode)
+				}
+			}
+		}
+
+		// Preflight OPTIONS /agent/stream must still reject connector origins.
+		reqAgentOpt, _ := http.NewRequest(http.MethodOptions, srv.URL+"/agent/stream", nil)
+		reqAgentOpt.Header.Set("Origin", "https://chatgpt.com")
+		reqAgentOpt.Header.Set("Access-Control-Request-Method", "POST")
+		respAgentOpt, err := http.DefaultClient.Do(reqAgentOpt)
+		if err != nil {
+			t.Fatalf("OPTIONS /agent/stream origin check: %v", err)
+		}
+		_ = respAgentOpt.Body.Close()
+		if respAgentOpt.StatusCode != http.StatusForbidden {
+			t.Fatalf("OPTIONS /agent/stream origin https://chatgpt.com: expected 403, got %d", respAgentOpt.StatusCode)
+		}
+
 		// Exact-match connector origins are permitted on /mcp when OAuth is enabled.
 		for _, allowedOrigin := range []string{"https://chatgpt.com", "https://claude.ai"} {
 			req, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{}`))
