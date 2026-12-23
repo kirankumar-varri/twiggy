@@ -1,13 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   acknowledgeHighValue,
   canSubmitApproval,
@@ -17,7 +9,10 @@ import {
 } from '../domain/approvalLogic.ts';
 import { formatCountdown, formatEtaBasis, formatPaise } from '../domain/format.ts';
 import { getErrorPresentation } from '../errors/errorMap.ts';
-import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../theme/colors.ts';
+import { AppButton } from './AppButton.tsx';
+import { AppIcon } from './AppIcon.tsx';
+import { useThemeColors, type ThemeColors } from '../theme/colors.ts';
+import { RADII, SPACE, TYPOGRAPHY } from '../theme/tokens.ts';
 
 export function ApprovalSheet({
   visible,
@@ -65,78 +60,95 @@ export function ApprovalSheet({
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
+          <View style={styles.grabber} />
           <View style={styles.header}>
-            <Text style={styles.title}>Confirm Your Order</Text>
+            <View style={styles.titleRow}>
+              <AppIcon name="shield-checkmark-outline" size={20} color={colors.primaryText} />
+              <Text style={styles.title}>Confirm Your Order</Text>
+            </View>
             <View style={[styles.timerPill, expired && styles.timerExpired]}>
+              <AppIcon
+                name="time-outline"
+                size={13}
+                color={expired ? colors.dangerText : colors.infoText}
+              />
               <Text style={[styles.timerText, expired && styles.timerExpiredText]}>
-                {expired ? 'Expired' : `Expires in ${formatCountdown(remainingMs)}`}
+                {expired ? 'Expired' : formatCountdown(remainingMs)}
               </Text>
             </View>
           </View>
 
           <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
-            <Text style={styles.restaurant}>{preview.restaurantName}</Text>
-            <Text style={styles.meta}>
-              Deliver to: {preview.addressLabel}  |  ETA {preview.etaMinutes} min ({formatEtaBasis(preview.etaBasis)})
-            </Text>
-            <Text style={styles.meta}>Cart rev #{preview.cartRevision}</Text>
+            <View style={styles.metaCard}>
+              <Text style={styles.restaurant}>{preview.restaurantName}</Text>
+              <Text style={styles.meta}>
+                Deliver to: {preview.addressLabel}  •  ETA {preview.etaMinutes} min ({formatEtaBasis(preview.etaBasis)})
+              </Text>
+              <Text style={styles.meta}>Cart revision #{preview.cartRevision}</Text>
+            </View>
 
-            <View style={styles.divider} />
+            <View style={styles.itemsCard}>
+              {preview.items.map((item) => (
+                <View key={item.dishId} style={styles.row}>
+                  <Text style={styles.itemName}>
+                    {item.quantity} × {item.name}
+                  </Text>
+                  <Text style={styles.amount}>{formatPaise(item.lineTotalPaise)}</Text>
+                </View>
+              ))}
 
-            {preview.items.map((item) => (
-              <View key={item.dishId} style={styles.row}>
-                <Text style={styles.itemName}>
-                  {item.quantity} x {item.name}
-                </Text>
-                <Text style={styles.amount}>{formatPaise(item.lineTotalPaise)}</Text>
+              <View style={styles.divider} />
+
+              <View style={styles.row}>
+                <Text style={styles.muted}>Items subtotal</Text>
+                <Text style={styles.amount}>{formatPaise(preview.pricing.itemsSubtotalPaise)}</Text>
               </View>
-            ))}
+              <View style={styles.row}>
+                <Text style={styles.muted}>Packaging fee</Text>
+                <Text style={styles.amount}>{formatPaise(preview.pricing.packagingFeePaise)}</Text>
+              </View>
+              <View style={styles.row}>
+                <Text style={styles.muted}>Delivery fee</Text>
+                <Text style={styles.amount}>{formatPaise(preview.pricing.deliveryFeePaise)}</Text>
+              </View>
+              <View style={styles.row}>
+                <Text style={styles.muted}>GST (5%)</Text>
+                <Text style={styles.amount}>{formatPaise(preview.pricing.taxPaise)}</Text>
+              </View>
 
-            <View style={styles.divider} />
+              <View style={styles.divider} />
 
-            <View style={styles.row}>
-              <Text style={styles.muted}>Items subtotal</Text>
-              <Text style={styles.amount}>{formatPaise(preview.pricing.itemsSubtotalPaise)}</Text>
-            </View>
-            <View style={styles.row}>
-              <Text style={styles.muted}>Packaging fee</Text>
-              <Text style={styles.amount}>{formatPaise(preview.pricing.packagingFeePaise)}</Text>
-            </View>
-            <View style={styles.row}>
-              <Text style={styles.muted}>Delivery fee</Text>
-              <Text style={styles.amount}>{formatPaise(preview.pricing.deliveryFeePaise)}</Text>
-            </View>
-            <View style={styles.row}>
-              <Text style={styles.muted}>GST (5%)</Text>
-              <Text style={styles.amount}>{formatPaise(preview.pricing.taxPaise)}</Text>
-            </View>
-            <View style={styles.row}>
-              <Text style={styles.totalLabel}>Payable total</Text>
-              <Text style={styles.totalValue}>{formatPaise(preview.pricing.payableTotalPaise)}</Text>
+              <View style={styles.row}>
+                <Text style={styles.totalLabel}>Payable total</Text>
+                <Text style={styles.totalValue}>{formatPaise(preview.pricing.payableTotalPaise)}</Text>
+              </View>
             </View>
 
             {state.highValueRequired ? (
               <View style={styles.highValueBox}>
-                <Text style={styles.highValueTitle}>High-value order check (above ₹2,000)</Text>
+                <View style={styles.highValueHeader}>
+                  <AppIcon name="warning-outline" size={16} color={colors.warningText} />
+                  <Text style={styles.highValueTitle}>High-value order check (above ₹2,000)</Text>
+                </View>
                 <Text style={styles.highValueBody}>
                   This order totals {formatPaise(preview.pricing.payableTotalPaise)}. Confirm this extra step to enable placement.
                 </Text>
-                <Pressable
+                <AppButton
+                  label={
+                    state.highValueAcknowledged
+                      ? 'High-value order acknowledged'
+                      : 'I acknowledge this order is over ₹2,000'
+                  }
+                  icon={state.highValueAcknowledged ? 'checkmark-circle' : 'shield-checkmark-outline'}
+                  size="sm"
                   disabled={expired || cartChanged || state.inFlight}
                   onPress={() => onStateChange(acknowledgeHighValue(state, Date.now()))}
-                  style={({ pressed }) => [
+                  style={[
                     styles.ackBtn,
                     state.highValueAcknowledged && styles.ackBtnDone,
-                    (expired || cartChanged) && styles.disabled,
-                    pressed && styles.pressed,
                   ]}
-                >
-                  <Text style={styles.ackBtnText}>
-                    {state.highValueAcknowledged
-                      ? 'High-value order acknowledged'
-                      : 'I acknowledge this order is over ₹2,000'}
-                  </Text>
-                </Pressable>
+                  fullWidth
+                />
               </View>
             ) : null}
 
@@ -150,41 +162,37 @@ export function ApprovalSheet({
 
           <View style={styles.footer}>
             {expired || cartChanged ? (
-              <Pressable
-                style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+              <AppButton
+                label="Refresh Preview"
+                icon="refresh-outline"
+                size="lg"
                 onPress={onRefreshPreview}
-              >
-                <Text style={styles.primaryBtnText}>Refresh Preview</Text>
-              </Pressable>
+                fullWidth
+              />
             ) : (
-              <Pressable
-                style={({ pressed }) => [
-                  styles.primaryBtn,
-                  (!submittable || state.inFlight) && styles.disabled,
-                  pressed && submittable && !state.inFlight && styles.pressed,
-                ]}
+              <AppButton
+                label={
+                  needsHighValueStep
+                    ? 'Complete High-Value Check Above'
+                    : `Approve & Place ${formatPaise(preview.pricing.payableTotalPaise)}`
+                }
+                icon={needsHighValueStep ? 'lock-closed-outline' : 'checkmark-circle-outline'}
+                size="lg"
+                loading={state.inFlight}
                 disabled={!submittable || state.inFlight}
                 onPress={onApproveAndPlace}
-              >
-                {state.inFlight ? (
-                  <ActivityIndicator color={colors.textInverse} />
-                ) : (
-                  <Text style={styles.primaryBtnText}>
-                    {needsHighValueStep
-                      ? 'Complete High-Value Check Above'
-                      : `Approve & Place ${formatPaise(preview.pricing.payableTotalPaise)}`}
-                  </Text>
-                )}
-              </Pressable>
+                fullWidth
+              />
             )}
 
-            <Pressable
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
+            <AppButton
+              label="Cancel"
+              variant="secondary"
+              size="md"
               onPress={onClose}
               disabled={state.inFlight}
-            >
-              <Text style={styles.secondaryBtnText}>Cancel</Text>
-            </Pressable>
+              fullWidth
+            />
           </View>
         </View>
       </View>
@@ -201,33 +209,49 @@ function createStyles(colors: ThemeColors) {
     },
     sheet: {
       backgroundColor: colors.surface,
-      borderTopLeftRadius: 20,
-      borderTopRightRadius: 20,
+      borderTopLeftRadius: RADII.xl,
+      borderTopRightRadius: RADII.xl,
       borderTopWidth: 1,
       borderColor: colors.border,
-      maxHeight: '88%',
-      paddingBottom: SPACING.xl + 2,
+      maxHeight: '90%',
+      paddingBottom: SPACE.xl,
+    },
+    grabber: {
+      alignSelf: 'center',
+      width: 40,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: colors.borderStrong,
+      marginTop: SPACE.sm,
     },
     header: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      padding: SPACING.xl - 2,
+      paddingHorizontal: SPACE.lg,
+      paddingVertical: SPACE.md,
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
     },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACE.sm,
+    },
     title: {
-      fontSize: 18,
-      fontWeight: '700',
+      ...TYPOGRAPHY.heading,
       color: colors.text,
     },
     timerPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
       backgroundColor: colors.infoSoft,
       borderWidth: 1,
       borderColor: colors.infoBorder,
       paddingHorizontal: 10,
       paddingVertical: 4,
-      borderRadius: RADIUS.pill,
+      borderRadius: RADII.pill,
     },
     timerExpired: {
       backgroundColor: colors.dangerSoft,
@@ -235,8 +259,9 @@ function createStyles(colors: ThemeColors) {
     },
     timerText: {
       fontSize: 12,
-      fontWeight: '600',
+      fontWeight: '700',
       color: colors.infoText,
+      fontVariant: ['tabular-nums'],
     },
     timerExpiredText: {
       color: colors.dangerText,
@@ -245,22 +270,37 @@ function createStyles(colors: ThemeColors) {
       maxHeight: 420,
     },
     bodyContent: {
-      padding: SPACING.xl - 2,
-      gap: SPACING.sm,
+      padding: SPACE.lg,
+      gap: SPACE.md,
+    },
+    metaCard: {
+      backgroundColor: colors.surfaceMuted,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: RADII.md,
+      padding: SPACE.md,
+      gap: 3,
     },
     restaurant: {
-      fontSize: 16,
-      fontWeight: '700',
+      ...TYPOGRAPHY.subheading,
       color: colors.text,
     },
     meta: {
-      fontSize: 13,
+      ...TYPOGRAPHY.caption,
       color: colors.textMuted,
+    },
+    itemsCard: {
+      backgroundColor: colors.surfaceMuted,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: RADII.md,
+      padding: SPACE.md,
+      gap: 6,
     },
     divider: {
       height: 1,
       backgroundColor: colors.border,
-      marginVertical: 6,
+      marginVertical: 4,
     },
     row: {
       flexDirection: 'row',
@@ -268,7 +308,7 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
     },
     itemName: {
-      fontSize: 14,
+      ...TYPOGRAPHY.body,
       color: colors.text,
       flex: 1,
       paddingRight: 12,
@@ -278,7 +318,7 @@ function createStyles(colors: ThemeColors) {
       color: colors.textMuted,
     },
     amount: {
-      fontSize: 14,
+      ...TYPOGRAPHY.bodyStrong,
       color: colors.text,
       fontVariant: ['tabular-nums'],
     },
@@ -288,24 +328,28 @@ function createStyles(colors: ThemeColors) {
       color: colors.text,
     },
     totalValue: {
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: 17,
+      fontWeight: '800',
       color: colors.primaryText,
       fontVariant: ['tabular-nums'],
     },
     highValueBox: {
-      marginTop: 10,
       backgroundColor: colors.warningSoft,
       borderColor: colors.warningBorder,
       borderWidth: 1,
-      borderRadius: RADIUS.md,
-      padding: SPACING.md,
-      gap: SPACING.sm,
+      borderRadius: RADII.md,
+      padding: SPACE.md,
+      gap: SPACE.sm,
+    },
+    highValueHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
     },
     highValueTitle: {
-      fontSize: 14,
-      fontWeight: '700',
+      ...TYPOGRAPHY.bodyStrong,
       color: colors.warningText,
+      flex: 1,
     },
     highValueBody: {
       fontSize: 13,
@@ -314,25 +358,18 @@ function createStyles(colors: ThemeColors) {
     },
     ackBtn: {
       backgroundColor: colors.warning,
-      borderRadius: RADIUS.sm,
-      paddingVertical: 10,
-      alignItems: 'center',
+      borderColor: colors.warning,
     },
     ackBtnDone: {
       backgroundColor: colors.success,
-    },
-    ackBtnText: {
-      color: colors.textInverse,
-      fontWeight: '700',
-      fontSize: 13,
+      borderColor: colors.success,
     },
     errorBox: {
-      marginTop: 8,
       backgroundColor: colors.dangerSoft,
       borderColor: colors.dangerBorder,
       borderWidth: 1,
-      borderRadius: RADIUS.sm,
-      padding: 10,
+      borderRadius: RADII.sm,
+      padding: SPACE.md - 2,
       gap: 4,
     },
     errorTitle: {
@@ -345,39 +382,11 @@ function createStyles(colors: ThemeColors) {
       fontSize: 13,
     },
     footer: {
-      paddingHorizontal: SPACING.xl - 2,
-      paddingTop: SPACING.md,
-      gap: SPACING.sm,
-    },
-    primaryBtn: {
-      backgroundColor: colors.primary,
-      borderRadius: RADIUS.md,
-      paddingVertical: 14,
-      alignItems: 'center',
-    },
-    primaryBtnText: {
-      color: colors.textInverse,
-      fontWeight: '700',
-      fontSize: 15,
-    },
-    secondaryBtn: {
-      borderRadius: RADIUS.md,
-      paddingVertical: 11,
-      alignItems: 'center',
-      backgroundColor: colors.surfaceMuted,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    secondaryBtnText: {
-      color: colors.text,
-      fontWeight: '600',
-      fontSize: 14,
-    },
-    pressed: {
-      opacity: 0.85,
-    },
-    disabled: {
-      opacity: 0.45,
+      paddingHorizontal: SPACE.lg,
+      paddingTop: SPACE.md,
+      gap: SPACE.sm,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
     },
   });
 }

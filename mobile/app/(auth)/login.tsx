@@ -1,9 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -11,6 +10,8 @@ import {
 } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import { useApp } from '../../src/context/AppContext.tsx';
+import { AppButton } from '../../src/components/AppButton.tsx';
+import { AppIcon } from '../../src/components/AppIcon.tsx';
 import { ErrorBanner } from '../../src/components/ErrorBanner.tsx';
 import {
   getApiNotConfiguredPresentation,
@@ -20,7 +21,8 @@ import {
 } from '../../src/errors/errorMap.ts';
 import type { AuthPayload } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
-import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
+import { useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
+import { RADII, SHADOWS, SPACE, TYPOGRAPHY } from '../../src/theme/tokens.ts';
 
 export default function LoginScreen() {
   const { client, setSession, isMockMode, isApiConfigured } = useApp();
@@ -70,146 +72,154 @@ export default function LoginScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={styles.container}
+      style={styles.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.card}>
-        <Text style={styles.brand}>Twiggy Genie</Text>
-        <Text style={styles.subtitle}>Browse normally or order with your assistant</Text>
-        {isMockMode ? (
-          <View style={styles.mockPill}>
-            <Text style={styles.mockText}>Local mock mode active (EXPO_PUBLIC_USE_MOCK=true)</Text>
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <View style={styles.hero}>
+          <View style={styles.logoTile}>
+            <AppIcon name="restaurant" size={28} color={colors.textInverse} />
           </View>
-        ) : !isApiConfigured ? (
-          <ErrorBanner error={getApiNotConfiguredPresentation()} />
-        ) : null}
+          <Text style={styles.brand}>Twiggy Genie</Text>
+          <Text style={styles.subtitle}>Browse normally or order safely with your assistant</Text>
+        </View>
 
-        {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
+        <View style={styles.card}>
+          {isMockMode ? (
+            <View style={styles.mockPill}>
+              <AppIcon name="information-circle-outline" size={14} color={colors.infoText} />
+              <Text style={styles.mockText}>Local mock mode active (EXPO_PUBLIC_USE_MOCK=true)</Text>
+            </View>
+          ) : !isApiConfigured ? (
+            <ErrorBanner error={getApiNotConfiguredPresentation()} />
+          ) : null}
 
-        <Text style={styles.label}>Email</Text>
-        <TextInput
-          style={styles.input}
-          value={email}
-          onChangeText={setEmail}
-          autoCapitalize="none"
-          keyboardType="email-address"
-          placeholder="you@example.com"
-          placeholderTextColor={colors.textMuted}
-        />
+          {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
 
-        <Text style={styles.label}>Password</Text>
-        <TextInput
-          style={styles.input}
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-          placeholder="Enter password"
-          placeholderTextColor={colors.textMuted}
-        />
+          <Text style={styles.label}>Email</Text>
+          <TextInput
+            style={styles.input}
+            value={email}
+            onChangeText={setEmail}
+            autoCapitalize="none"
+            keyboardType="email-address"
+            placeholder="you@example.com"
+            placeholderTextColor={colors.textMuted}
+          />
 
-        <Pressable
-          style={({ pressed }) => [
-            styles.primaryBtn,
-            loading && styles.disabled,
-            pressed && !loading && styles.pressed,
-          ]}
-          onPress={handleSignIn}
-          disabled={loading}
-        >
-          {loading ? (
-            <ActivityIndicator color={colors.textInverse} />
-          ) : (
-            <Text style={styles.primaryBtnText}>Sign in</Text>
-          )}
-        </Pressable>
+          <Text style={styles.label}>Password</Text>
+          <TextInput
+            style={styles.input}
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+            placeholder="Enter password"
+            placeholderTextColor={colors.textMuted}
+            returnKeyType="done"
+            onSubmitEditing={handleSignIn}
+          />
 
-        <Link href="/(auth)/signup" style={styles.link}>
-          New to Twiggy Genie? Create an account
-        </Link>
-      </View>
+          <View style={styles.submitWrap}>
+            <AppButton
+              label="Sign in"
+              size="lg"
+              loading={loading}
+              onPress={handleSignIn}
+              fullWidth
+            />
+          </View>
+
+          <Link href="/(auth)/signup" style={styles.link}>
+            New to Twiggy Genie? Create an account
+          </Link>
+        </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
+    flex: { flex: 1, backgroundColor: colors.bg },
     container: {
-      flex: 1,
+      flexGrow: 1,
       justifyContent: 'center',
-      padding: SPACING.xl + 2,
-      backgroundColor: colors.bg,
+      padding: SPACE.xl,
+      gap: SPACE.xl,
     },
-    card: {
-      backgroundColor: colors.surface,
-      borderRadius: RADIUS.xl,
-      padding: 22,
-      borderWidth: 1,
-      borderColor: colors.border,
-      gap: 10,
+    hero: {
+      alignItems: 'center',
+      gap: SPACE.xs + 2,
+    },
+    logoTile: {
+      width: 60,
+      height: 60,
+      borderRadius: RADII.lg,
+      backgroundColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: SPACE.xs,
+      ...SHADOWS.card,
     },
     brand: {
-      fontSize: 28,
-      fontWeight: '800',
+      ...TYPOGRAPHY.display,
       color: colors.primaryText,
     },
     subtitle: {
-      fontSize: 14,
+      ...TYPOGRAPHY.body,
       color: colors.textMuted,
-      marginBottom: 4,
+      textAlign: 'center',
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: RADII.xl,
+      padding: SPACE.xl,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: SPACE.sm + 2,
+      ...SHADOWS.card,
     },
     mockPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
       backgroundColor: colors.infoSoft,
       borderWidth: 1,
       borderColor: colors.infoBorder,
       paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: RADIUS.sm,
+      paddingVertical: 7,
+      borderRadius: RADII.sm,
     },
     mockText: {
+      flex: 1,
       fontSize: 12,
       color: colors.infoText,
       fontWeight: '600',
     },
     label: {
-      fontSize: 13,
-      fontWeight: '600',
+      ...TYPOGRAPHY.label,
       color: colors.text,
-      marginTop: 4,
+      marginTop: 2,
     },
     input: {
       borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: RADIUS.md,
-      paddingHorizontal: 12,
+      borderColor: colors.borderStrong,
+      borderRadius: RADII.md,
+      paddingHorizontal: SPACE.md,
       paddingVertical: 11,
       fontSize: 15,
       color: colors.text,
       backgroundColor: colors.surfaceMuted,
     },
-    primaryBtn: {
-      backgroundColor: colors.primary,
-      borderRadius: RADIUS.md,
-      paddingVertical: 14,
-      alignItems: 'center',
-      marginTop: 8,
-    },
-    primaryBtnText: {
-      color: colors.textInverse,
-      fontSize: 15,
-      fontWeight: '700',
-    },
-    pressed: {
-      opacity: 0.85,
-    },
-    disabled: {
-      opacity: 0.6,
+    submitWrap: {
+      marginTop: SPACE.sm,
     },
     link: {
       color: colors.primaryText,
       textAlign: 'center',
       fontSize: 14,
-      fontWeight: '600',
-      marginTop: 8,
+      fontWeight: '700',
+      marginTop: SPACE.xs,
     },
   });
 }

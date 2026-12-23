@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,8 +7,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../src/context/AppContext.tsx';
+import { AppButton } from '../src/components/AppButton.tsx';
+import { AppIcon } from '../src/components/AppIcon.tsx';
 import { ErrorBanner } from '../src/components/ErrorBanner.tsx';
 import { formatDietLabel } from '../src/domain/format.ts';
 import {
@@ -20,10 +20,24 @@ import {
 } from '../src/errors/errorMap.ts';
 import type { Address, Diet, User } from '../src/graphql/types.ts';
 import { GraphQLClientError } from '../src/api/graphqlClient.ts';
-import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../src/theme/colors.ts';
+import { useThemeColors, type ThemeColors } from '../src/theme/colors.ts';
+import { RADII, SHADOWS, SPACE, TYPOGRAPHY } from '../src/theme/tokens.ts';
 
 const DIETS: Diet[] = ['VEG', 'JAIN', 'EGG', 'NONVEG'];
 const COMMON_ALLERGENS = ['dairy', 'egg', 'gluten', 'peanut', 'shellfish', 'soy', 'tree_nut'];
+
+function getDietAccent(colors: ThemeColors, option: Diet): { bg: string; border: string; fg: string } {
+  switch (option) {
+    case 'VEG':
+      return { bg: colors.veg, border: colors.veg, fg: colors.textInverse };
+    case 'JAIN':
+      return { bg: colors.jain, border: colors.jain, fg: colors.textInverse };
+    case 'EGG':
+      return { bg: colors.egg, border: colors.egg, fg: colors.textInverse };
+    case 'NONVEG':
+      return { bg: colors.nonVeg, border: colors.nonVeg, fg: colors.textInverse };
+  }
+}
 
 export default function ProfileScreen() {
   const { client, user, setUserState } = useApp();
@@ -202,10 +216,10 @@ export default function ProfileScreen() {
   const extraAllergens = allergens.filter((a) => !COMMON_ALLERGENS.includes(a));
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       {profilePending ? (
         <View style={styles.warningBanner} accessibilityRole="alert">
-          <Ionicons name="warning-outline" size={18} color={colors.warningText} />
+          <AppIcon name="warning-outline" size={19} color={colors.warningText} />
           <View style={styles.flex}>
             <Text style={styles.warningBannerTitle}>Confirm your allergen profile before ordering</Text>
             <Text style={styles.warningBannerBody}>
@@ -216,7 +230,12 @@ export default function ProfileScreen() {
       ) : null}
 
       {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
-      {savedToast ? <Text style={styles.savedToast}>{savedToast}</Text> : null}
+      {savedToast ? (
+        <View style={styles.savedToast}>
+          <AppIcon name="checkmark-circle" size={16} color={colors.successText} />
+          <Text style={styles.savedToastText}>{savedToast}</Text>
+        </View>
+      ) : null}
 
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Account</Text>
@@ -244,17 +263,18 @@ export default function ProfileScreen() {
         <View style={styles.chips}>
           {DIETS.map((option) => {
             const active = diet === option;
+            const accent = getDietAccent(colors, option);
             return (
               <Pressable
                 key={option}
                 style={({ pressed }) => [
                   styles.chip,
-                  active && styles.chipActive,
+                  active && { backgroundColor: accent.bg, borderColor: accent.border },
                   pressed && styles.pressed,
                 ]}
                 onPress={() => setDiet(option)}
               >
-                <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                <Text style={[styles.chipText, active && { color: accent.fg, fontWeight: '700' }]}>
                   {formatDietLabel(option)}
                 </Text>
               </Pressable>
@@ -270,7 +290,7 @@ export default function ProfileScreen() {
         <View style={styles.cardHeaderRow}>
           <Text style={styles.cardTitle}>Allergens</Text>
           <View style={[styles.statusBadge, profilePending ? styles.statusPending : styles.statusConfirmed]}>
-            <Ionicons
+            <AppIcon
               name={profilePending ? 'time-outline' : 'checkmark-circle-outline'}
               size={13}
               color={profilePending ? colors.warningText : colors.successText}
@@ -291,7 +311,7 @@ export default function ProfileScreen() {
           accessibilityRole="checkbox"
           accessibilityState={{ checked: noKnownAllergies }}
         >
-          <Ionicons
+          <AppIcon
             name={noKnownAllergies ? 'checkmark-circle' : 'ellipse-outline'}
             size={18}
             color={noKnownAllergies ? colors.textInverse : colors.successText}
@@ -342,12 +362,7 @@ export default function ProfileScreen() {
             placeholderTextColor={colors.textMuted}
             onSubmitEditing={addCustomAllergen}
           />
-          <Pressable
-            style={({ pressed }) => [styles.smallBtn, pressed && styles.pressed]}
-            onPress={addCustomAllergen}
-          >
-            <Text style={styles.smallBtnText}>Add</Text>
-          </Pressable>
+          <AppButton label="Add" variant="secondary" size="sm" icon="add" onPress={addCustomAllergen} />
         </View>
         <Text style={styles.note}>
           When any allergen is set, dishes with unverified allergen status are also blocked for your safety.
@@ -367,29 +382,25 @@ export default function ProfileScreen() {
         />
       </View>
 
-      <Pressable
-        style={({ pressed }) => [
-          styles.primaryBtn,
-          saving && styles.disabled,
-          pressed && !saving && styles.pressed,
-        ]}
-        disabled={saving}
+      <AppButton
+        label="Save Preferences"
+        icon="checkmark-circle-outline"
+        size="lg"
+        loading={saving}
         onPress={saveProfile}
-      >
-        {saving ? (
-          <ActivityIndicator color={colors.textInverse} />
-        ) : (
-          <Text style={styles.primaryBtnText}>Save Preferences</Text>
-        )}
-      </Pressable>
+        fullWidth
+      />
 
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Saved Addresses</Text>
         {addresses.length === 0 ? (
           <Text style={styles.meta}>No saved addresses yet.</Text>
         ) : (
-          addresses.map((addr) => (
-            <View key={addr.id} style={styles.addrRow}>
+          addresses.map((addr, idx) => (
+            <View
+              key={addr.id}
+              style={[styles.addrRow, idx === addresses.length - 1 && styles.addrRowLast]}
+            >
               <View style={styles.flex}>
                 <Text style={styles.label}>
                   {addr.label}
@@ -399,12 +410,13 @@ export default function ProfileScreen() {
                   {addr.line1}, {addr.city}
                 </Text>
               </View>
-              <Pressable
-                style={({ pressed }) => [styles.deleteBtn, pressed && styles.pressed]}
+              <AppButton
+                label="Delete"
+                variant="ghost"
+                size="sm"
+                icon="trash-outline"
                 onPress={() => deleteAddress(addr.id)}
-              >
-                <Text style={styles.deleteText}>Delete</Text>
-              </Pressable>
+              />
             </View>
           ))
         )}
@@ -424,12 +436,13 @@ export default function ProfileScreen() {
           placeholder="Street address"
           placeholderTextColor={colors.textMuted}
         />
-        <Pressable
-          style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
+        <AppButton
+          label="Add Address"
+          variant="secondary"
+          icon="location-outline"
           onPress={addAddress}
-        >
-          <Text style={styles.secondaryBtnText}>Add Address</Text>
-        </Pressable>
+          fullWidth
+        />
       </View>
     </ScrollView>
   );
@@ -438,7 +451,7 @@ export default function ProfileScreen() {
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.bg },
-    content: { padding: SPACING.lg, gap: SPACING.md, paddingBottom: SPACING.xxl + 8 },
+    content: { padding: SPACE.lg, gap: SPACE.md, paddingBottom: SPACE.xxxl },
     flex: { flex: 1 },
     warningBanner: {
       flexDirection: 'row',
@@ -447,39 +460,45 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.warningSoft,
       borderColor: colors.warningBorder,
       borderWidth: 1,
-      borderRadius: RADIUS.lg,
-      padding: SPACING.md,
+      borderRadius: RADII.lg,
+      padding: SPACE.md,
     },
     warningBannerTitle: { fontSize: 14, fontWeight: '700', color: colors.warningText },
     warningBannerBody: { fontSize: 12.5, lineHeight: 18, color: colors.text, marginTop: 2 },
     savedToast: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
       backgroundColor: colors.successSoft,
       borderColor: colors.successBorder,
       borderWidth: 1,
+      padding: 10,
+      borderRadius: RADII.sm,
+    },
+    savedToastText: {
       color: colors.successText,
       fontWeight: '700',
-      padding: 10,
-      borderRadius: RADIUS.sm,
-      textAlign: 'center',
-      overflow: 'hidden',
+      fontSize: 13,
     },
     card: {
       backgroundColor: colors.surface,
-      borderRadius: RADIUS.lg,
+      borderRadius: RADII.lg,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: SPACING.lg,
+      padding: SPACE.lg,
       gap: 10,
+      ...SHADOWS.card,
     },
     cardHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-    cardTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
+    cardTitle: { ...TYPOGRAPHY.subheading, color: colors.text },
     statusBadge: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
       paddingHorizontal: 9,
       paddingVertical: 4,
-      borderRadius: RADIUS.pill,
+      borderRadius: RADII.pill,
       borderWidth: 1,
     },
     statusPending: {
@@ -493,7 +512,7 @@ function createStyles(colors: ThemeColors) {
     statusBadgeText: { fontSize: 11, fontWeight: '700' },
     statusPendingText: { color: colors.warningText },
     statusConfirmedText: { color: colors.successText },
-    label: { fontSize: 13, fontWeight: '600', color: colors.text },
+    label: { ...TYPOGRAPHY.label, color: colors.text },
     meta: { fontSize: 12, color: colors.textMuted },
     note: {
       fontSize: 12,
@@ -502,7 +521,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.infoBorder,
       padding: 9,
-      borderRadius: RADIUS.sm,
+      borderRadius: RADII.sm,
       lineHeight: 17,
     },
     inlinePrompt: {
@@ -513,14 +532,14 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.dangerBorder,
       padding: 9,
-      borderRadius: RADIUS.sm,
+      borderRadius: RADII.sm,
     },
     input: {
       borderWidth: 1,
-      borderColor: colors.border,
+      borderColor: colors.borderStrong,
       backgroundColor: colors.surfaceMuted,
-      borderRadius: RADIUS.sm,
-      paddingHorizontal: 10,
+      borderRadius: RADII.sm,
+      paddingHorizontal: SPACE.md,
       paddingVertical: 10,
       fontSize: 14,
       color: colors.text,
@@ -532,7 +551,7 @@ function createStyles(colors: ThemeColors) {
       gap: 6,
       paddingHorizontal: 13,
       paddingVertical: 9,
-      borderRadius: RADIUS.pill,
+      borderRadius: RADII.pill,
       borderWidth: 1,
       borderColor: colors.successBorder,
       backgroundColor: colors.successSoft,
@@ -549,51 +568,31 @@ function createStyles(colors: ThemeColors) {
     noneChipTextActive: {
       color: colors.textInverse,
     },
-    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.sm },
     chip: {
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: RADIUS.pill,
+      paddingHorizontal: 13,
+      paddingVertical: 8,
+      borderRadius: RADII.pill,
       borderWidth: 1,
       borderColor: colors.border,
       backgroundColor: colors.surfaceMuted,
     },
-    chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
     chipDanger: { backgroundColor: colors.danger, borderColor: colors.danger },
     chipText: { fontSize: 13, color: colors.text, fontWeight: '500' },
     chipTextActive: { color: colors.textInverse, fontWeight: '700' },
-    inlineRow: { flexDirection: 'row', gap: SPACING.sm, alignItems: 'center' },
-    smallBtn: { backgroundColor: colors.info, paddingHorizontal: 14, paddingVertical: 10, borderRadius: RADIUS.sm },
-    smallBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 13 },
-    primaryBtn: { backgroundColor: colors.primary, borderRadius: RADIUS.md, paddingVertical: 14, alignItems: 'center' },
-    primaryBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 15 },
-    secondaryBtn: {
-      backgroundColor: colors.surfaceMuted,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: RADIUS.sm,
-      paddingVertical: 11,
-      alignItems: 'center',
-    },
-    secondaryBtnText: { color: colors.text, fontWeight: '700', fontSize: 13 },
+    inlineRow: { flexDirection: 'row', gap: SPACE.sm, alignItems: 'center' },
     addrRow: {
       flexDirection: 'row',
       alignItems: 'center',
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
       paddingBottom: 8,
-      gap: SPACING.sm,
+      gap: SPACE.sm,
     },
-    deleteBtn: {
-      backgroundColor: colors.dangerSoft,
-      borderWidth: 1,
-      borderColor: colors.dangerBorder,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 6,
+    addrRowLast: {
+      borderBottomWidth: 0,
+      paddingBottom: 2,
     },
-    deleteText: { color: colors.dangerText, fontSize: 12, fontWeight: '700' },
     pressed: { opacity: 0.85 },
-    disabled: { opacity: 0.55 },
   });
 }

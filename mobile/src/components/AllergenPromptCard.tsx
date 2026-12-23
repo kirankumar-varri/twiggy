@@ -1,7 +1,9 @@
 import React, { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { RADIUS, SPACING, useThemeColors, type ThemeColors } from '../theme/colors.ts';
+import { StyleSheet, Text, View } from 'react-native';
+import { AppButton } from './AppButton.tsx';
+import { AppIcon } from './AppIcon.tsx';
+import { useThemeColors, type ThemeColors } from '../theme/colors.ts';
+import { RADII, SPACE, TYPOGRAPHY } from '../theme/tokens.ts';
 
 export function AllergenPromptCard({ onPress }: { onPress: () => void }) {
   const colors = useThemeColors();
@@ -11,7 +13,7 @@ export function AllergenPromptCard({ onPress }: { onPress: () => void }) {
     <View style={styles.card} accessibilityRole="alert">
       <View style={styles.header}>
         <View style={styles.iconWrap}>
-          <Ionicons name="warning-outline" size={18} color={colors.warningText} />
+          <AppIcon name="warning-outline" size={18} color={colors.warningText} />
         </View>
         <View style={styles.copy}>
           <Text style={styles.title}>Confirm your allergen profile</Text>
@@ -20,14 +22,15 @@ export function AllergenPromptCard({ onPress }: { onPress: () => void }) {
           </Text>
         </View>
       </View>
-      <Pressable
-        style={({ pressed }) => [styles.cta, pressed && styles.ctaPressed]}
-        onPress={onPress}
-        accessibilityRole="button"
-      >
-        <Ionicons name="shield-checkmark-outline" size={15} color={colors.textInverse} />
-        <Text style={styles.ctaText}>Set allergen profile</Text>
-      </Pressable>
+      <View style={styles.ctaWrap}>
+        <AppButton
+          label="Set allergen profile"
+          icon="shield-checkmark-outline"
+          size="sm"
+          onPress={onPress}
+          style={styles.cta}
+        />
+      </View>
     </View>
   );
 }
@@ -38,19 +41,19 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.warningSoft,
       borderColor: colors.warningBorder,
       borderWidth: 1,
-      borderRadius: RADIUS.lg,
-      padding: SPACING.md,
-      gap: SPACING.sm + 2,
+      borderRadius: RADII.lg,
+      padding: SPACE.md,
+      gap: SPACE.sm + 2,
     },
     header: {
       flexDirection: 'row',
       alignItems: 'flex-start',
-      gap: SPACING.sm + 2,
+      gap: SPACE.sm + 2,
     },
     iconWrap: {
-      width: 30,
-      height: 30,
-      borderRadius: RADIUS.pill,
+      width: 32,
+      height: 32,
+      borderRadius: RADII.pill,
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.warningBorder,
@@ -62,8 +65,7 @@ function createStyles(colors: ThemeColors) {
       gap: 2,
     },
     title: {
-      fontSize: 14,
-      fontWeight: '700',
+      ...TYPOGRAPHY.bodyStrong,
       color: colors.warningText,
     },
     body: {
@@ -71,23 +73,12 @@ function createStyles(colors: ThemeColors) {
       lineHeight: 18,
       color: colors.text,
     },
-    cta: {
+    ctaWrap: {
       alignSelf: 'flex-start',
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
+    },
+    cta: {
       backgroundColor: colors.warning,
-      borderRadius: RADIUS.sm,
-      paddingHorizontal: 14,
-      paddingVertical: 9,
-    },
-    ctaPressed: {
-      opacity: 0.85,
-    },
-    ctaText: {
-      color: colors.textInverse,
-      fontSize: 13,
-      fontWeight: '700',
+      borderColor: colors.warning,
     },
   });
 }

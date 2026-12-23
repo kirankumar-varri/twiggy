@@ -1,25 +1,66 @@
-import React from 'react';
+import React, { useMemo } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../../src/context/AppContext.tsx';
-import { useThemeColors } from '../../src/theme/colors.ts';
+import { AppIcon } from '../../src/components/AppIcon.tsx';
+import { useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
+import { RADII, SHADOWS } from '../../src/theme/tokens.ts';
+
+type TabIconName = React.ComponentProps<typeof Ionicons>['name'];
+
+function TabIconPill({
+  name,
+  focused,
+  color,
+  size,
+  activeBg,
+}: {
+  name: TabIconName;
+  focused: boolean;
+  color: string;
+  size: number;
+  activeBg: string;
+}) {
+  return (
+    <View style={[tabStyles.iconPill, focused && { backgroundColor: activeBg }]}>
+      <AppIcon name={name} size={size || 23} color={color} />
+    </View>
+  );
+}
 
 export default function TabsLayout() {
   const { cart } = useApp();
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const itemCount = cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
+  const bottomInset = Math.max(insets.bottom, Platform.OS === 'android' ? 10 : 8);
+  const tabBarHeight = 58 + bottomInset;
+  const badgeText = itemCount > 0 ? (itemCount > 99 ? '99+' : itemCount) : undefined;
 
   return (
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: colors.primaryText,
-        tabBarInactiveTintColor: colors.textMuted,
-        tabBarStyle: {
-          backgroundColor: colors.surface,
-          borderTopColor: colors.border,
-        },
+        tabBarInactiveTintColor: colors.tabBarInactive,
+        tabBarHideOnKeyboard: true,
+        tabBarShowLabel: true,
+        tabBarLabelStyle: styles.label,
+        tabBarItemStyle: styles.item,
+        tabBarStyle: [
+          styles.tabBar,
+          {
+            height: tabBarHeight,
+            paddingBottom: bottomInset,
+          },
+        ],
+        tabBarBadgeStyle: styles.badge,
         headerStyle: { backgroundColor: colors.surface },
         headerTintColor: colors.text,
+        headerTitleStyle: { fontWeight: '700', fontSize: 18 },
         headerShadowVisible: false,
       }}
     >
@@ -27,26 +68,48 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'Browse',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? 'restaurant' : 'restaurant-outline'} size={size} color={color} />
+          tabBarLabel: 'Browse',
+          tabBarIcon: ({ color, focused }) => (
+            <TabIconPill
+              name={focused ? 'restaurant' : 'restaurant-outline'}
+              focused={focused}
+              color={color}
+              size={22}
+              activeBg={colors.tabBarActiveBg}
+            />
           ),
         }}
       />
       <Tabs.Screen
         name="chat"
         options={{
-          title: 'AI Chat',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'} size={size} color={color} />
+          title: 'Genie AI',
+          tabBarLabel: 'Genie',
+          tabBarIcon: ({ color, focused }) => (
+            <TabIconPill
+              name={focused ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
+              focused={focused}
+              color={color}
+              size={22}
+              activeBg={colors.tabBarActiveBg}
+            />
           ),
         }}
       />
       <Tabs.Screen
         name="cart"
         options={{
-          title: itemCount > 0 ? `Cart (${itemCount})` : 'Cart',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? 'cart' : 'cart-outline'} size={size} color={color} />
+          title: 'Cart',
+          tabBarLabel: 'Cart',
+          tabBarBadge: badgeText,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIconPill
+              name={focused ? 'cart' : 'cart-outline'}
+              focused={focused}
+              color={color}
+              size={23}
+              activeBg={colors.tabBarActiveBg}
+            />
           ),
         }}
       />
@@ -54,11 +117,58 @@ export default function TabsLayout() {
         name="settings"
         options={{
           title: 'Settings',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? 'settings' : 'settings-outline'} size={size} color={color} />
+          tabBarLabel: 'Settings',
+          tabBarIcon: ({ color, focused }) => (
+            <TabIconPill
+              name={focused ? 'settings' : 'settings-outline'}
+              focused={focused}
+              color={color}
+              size={22}
+              activeBg={colors.tabBarActiveBg}
+            />
           ),
         }}
       />
     </Tabs>
   );
+}
+
+const tabStyles = StyleSheet.create({
+  iconPill: {
+    minWidth: 48,
+    height: 30,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    tabBar: {
+      backgroundColor: colors.tabBarBg,
+      borderTopWidth: 1,
+      borderTopColor: colors.tabBarBorder,
+      paddingTop: 6,
+      ...SHADOWS.tabBar,
+    },
+    item: {
+      paddingVertical: 2,
+    },
+    label: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      marginTop: 2,
+    },
+    badge: {
+      backgroundColor: colors.tabBarBadgeBg,
+      color: colors.tabBarBadgeText,
+      fontSize: 10.5,
+      fontWeight: '800',
+      minWidth: 18,
+      height: 18,
+      lineHeight: 16,
+      borderRadius: 9,
+    },
+  });
 }
