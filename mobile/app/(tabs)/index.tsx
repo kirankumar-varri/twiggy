@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -27,7 +28,7 @@ import type { Restaurant } from '../../src/graphql/types.ts';
 import { toSafePlainText } from '../../src/security/safeText.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
 import { useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
-import { RADII, SHADOWS, SPACE, TOUCH_TARGET, TYPOGRAPHY } from '../../src/theme/tokens.ts';
+import { RADII, SHADOWS, SPACE, TOUCH_TARGET, TYPOGRAPHY, WEB_INTERACTIVE } from '../../src/theme/tokens.ts';
 
 const CUISINES = ['All', 'South Indian', 'North Indian', 'Biryani', 'Seafood', 'Chinese', 'Desserts'];
 const SEARCH_RESTAURANTS_LIMIT = 10;
@@ -157,15 +158,30 @@ export default function DiscoveryScreen() {
 
   const needsAllergenProfile = user?.allergenProfileCompleted === false;
 
-  const listHeader = (
-    <View style={styles.headerStack}>
-      {needsAllergenProfile ? (
-        <AllergenPromptCard onPress={() => router.push('/profile')} />
-      ) : null}
-      {error ? (
-        <ErrorBanner error={error} onAction={() => loadRestaurants()} onDismiss={() => setError(null)} />
-      ) : null}
-    </View>
+  const keyExtractor = useCallback((item: Restaurant) => item.id, []);
+  const openRestaurant = useCallback(
+    (id: string) => router.push({ pathname: '/restaurant/[id]', params: { id } }),
+    [router],
+  );
+  const renderRestaurantItem = useCallback(
+    ({ item }: { item: Restaurant }) => (
+      <RestaurantCard item={item} colors={colors} styles={styles} onPress={openRestaurant} />
+    ),
+    [colors, styles, openRestaurant],
+  );
+
+  const listHeader = useMemo(
+    () => (
+      <View style={styles.headerStack}>
+        {needsAllergenProfile ? (
+          <AllergenPromptCard onPress={() => router.push('/profile')} />
+        ) : null}
+        {error ? (
+          <ErrorBanner error={error} onAction={() => loadRestaurants()} onDismiss={() => setError(null)} />
+        ) : null}
+      </View>
+    ),
+    [styles.headerStack, needsAllergenProfile, error, router, loadRestaurants],
   );
 
   return (
@@ -279,7 +295,11 @@ export default function DiscoveryScreen() {
       ) : (
         <FlatList
           data={restaurants}
-          keyExtractor={(item) => item.id}
+          keyExtractor={keyExtractor}
+          initialNumToRender={6}
+          maxToRenderPerBatch={8}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS !== 'web'}
           ListHeaderComponent={needsAllergenProfile || error ? listHeader : null}
           refreshControl={
             <RefreshControl
@@ -308,97 +328,106 @@ export default function DiscoveryScreen() {
               ) : null}
             </View>
           }
-          renderItem={({ item }) => {
-            const tone = getMonogramTone(colors, item.cuisine);
-            const isVegCuisine = item.cuisine.toLowerCase().includes('veg');
-            return (
-              <Pressable
-                style={({ pressed }) => [
-                  styles.card,
-                  !item.isOpen && styles.cardClosed,
-                  pressed && styles.cardPressed,
-                ]}
-                onPress={() => router.push({ pathname: '/restaurant/[id]', params: { id: item.id } })}
-                accessibilityRole="button"
-                accessibilityLabel={`${item.name}, ${item.cuisine}, ${item.isOpen ? 'Open' : 'Closed'}, rating ${item.rating.toFixed(1)}`}
-              >
-                <View style={styles.cardTopRow}>
-                  <View
-                    style={[
-                      styles.monogramTile,
-                      { backgroundColor: tone.bg, borderColor: tone.border },
-                    ]}
-                  >
-                    <Text style={[styles.monogramText, { color: tone.fg }]}>
-                      {getRestaurantMonogram(item.name)}
-                    </Text>
-                    <View
-                      style={[
-                        styles.openDot,
-                        { backgroundColor: item.isOpen ? colors.success : colors.danger, borderColor: colors.surface },
-                      ]}
-                    />
-                  </View>
-
-                  <View style={styles.cardMain}>
-                    <View style={styles.titleRow}>
-                      <Text style={styles.cardTitle} numberOfLines={1}>
-                        {item.name}
-                      </Text>
-                      <View style={styles.ratingBadge}>
-                        <AppIcon name="star" size={11} color={colors.ratingText} />
-                        <Text style={styles.ratingText}>{item.rating.toFixed(1)}</Text>
-                      </View>
-                    </View>
-
-                    <View style={styles.tagRow}>
-                      <View style={styles.cuisinePill}>
-                        <Text style={styles.cuisinePillText}>{item.cuisine}</Text>
-                      </View>
-                      <Text style={styles.metaDot}>•</Text>
-                      <Text style={styles.priceBand}>{'₹'.repeat(Math.max(1, item.priceBand))}</Text>
-                      {isVegCuisine ? (
-                        <>
-                          <Text style={styles.metaDot}>•</Text>
-                          <Text style={styles.vegHint}>Veg</Text>
-                        </>
-                      ) : null}
-                      {!item.isOpen ? (
-                        <View style={styles.closedBadge}>
-                          <Text style={styles.closedText}>Closed</Text>
-                        </View>
-                      ) : null}
-                    </View>
-
-                    <View style={styles.etaRow}>
-                      <AppIcon name="time-outline" size={13} color={colors.primaryText} />
-                      <Text style={styles.etaText}>
-                        {item.etaMinutes} min
-                      </Text>
-                      <Text style={styles.etaBasis}>
-                        • {formatEtaBasis(item.etaBasis)} • {item.openHours}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                <Text style={styles.desc} numberOfLines={2}>
-                  {toSafePlainText(item.untrustedDescription, 140)}
-                </Text>
-                {item.descriptionFlagged ? (
-                  <View style={styles.flagRow}>
-                    <AppIcon name="shield-outline" size={12} color={colors.warningText} />
-                    <Text style={styles.flagNotice}>Description filtered for plain-text display</Text>
-                  </View>
-                ) : null}
-              </Pressable>
-            );
-          }}
+          renderItem={renderRestaurantItem}
         />
       )}
     </View>
   );
 }
+
+const RestaurantCard = memo(function RestaurantCard({
+  item,
+  colors,
+  styles,
+  onPress,
+}: {
+  item: Restaurant;
+  colors: ThemeColors;
+  styles: ReturnType<typeof createStyles>;
+  onPress: (id: string) => void;
+}) {
+  const tone = getMonogramTone(colors, item.cuisine);
+  const isVegCuisine = item.cuisine.toLowerCase().includes('veg');
+  return (
+    <Pressable
+      style={(state) => {
+        const hovered = (state as { hovered?: boolean }).hovered;
+        return [
+          styles.card,
+          !item.isOpen && styles.cardClosed,
+          hovered && item.isOpen && styles.cardHovered,
+          state.pressed && styles.cardPressed,
+        ];
+      }}
+      onPress={() => onPress(item.id)}
+      accessibilityRole="button"
+      accessibilityLabel={`${item.name}, ${item.cuisine}, ${item.isOpen ? 'Open' : 'Closed'}, rating ${item.rating.toFixed(1)}`}
+    >
+      <View style={styles.cardTopRow}>
+        <View style={[styles.monogramTile, { backgroundColor: tone.bg, borderColor: tone.border }]}>
+          <Text style={[styles.monogramText, { color: tone.fg }]}>
+            {getRestaurantMonogram(item.name)}
+          </Text>
+          <View
+            style={[
+              styles.openDot,
+              { backgroundColor: item.isOpen ? colors.success : colors.danger, borderColor: colors.surface },
+            ]}
+          />
+        </View>
+
+        <View style={styles.cardMain}>
+          <View style={styles.titleRow}>
+            <Text style={styles.cardTitle} numberOfLines={1}>
+              {item.name}
+            </Text>
+            <View style={styles.ratingBadge}>
+              <AppIcon name="star" size={11} color={colors.ratingText} />
+              <Text style={styles.ratingText}>{item.rating.toFixed(1)}</Text>
+            </View>
+          </View>
+
+          <View style={styles.tagRow}>
+            <View style={styles.cuisinePill}>
+              <Text style={styles.cuisinePillText}>{item.cuisine}</Text>
+            </View>
+            <Text style={styles.metaDot}>•</Text>
+            <Text style={styles.priceBand}>{'₹'.repeat(Math.max(1, item.priceBand))}</Text>
+            {isVegCuisine ? (
+              <>
+                <Text style={styles.metaDot}>•</Text>
+                <Text style={styles.vegHint}>Veg</Text>
+              </>
+            ) : null}
+            {!item.isOpen ? (
+              <View style={styles.closedBadge}>
+                <Text style={styles.closedText}>Closed</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.etaRow}>
+            <AppIcon name="time-outline" size={13} color={colors.primaryText} />
+            <Text style={styles.etaText}>{item.etaMinutes} min</Text>
+            <Text style={styles.etaBasis}>
+              • {formatEtaBasis(item.etaBasis)} • {item.openHours}
+            </Text>
+          </View>
+        </View>
+      </View>
+
+      <Text style={styles.desc} numberOfLines={2}>
+        {toSafePlainText(item.untrustedDescription, 140)}
+      </Text>
+      {item.descriptionFlagged ? (
+        <View style={styles.flagRow}>
+          <AppIcon name="shield-outline" size={12} color={colors.warningText} />
+          <Text style={styles.flagNotice}>Description neutralized for safety</Text>
+        </View>
+      ) : null}
+    </Pressable>
+  );
+});
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
@@ -431,6 +460,7 @@ function createStyles(colors: ThemeColors) {
       paddingHorizontal: SPACE.md,
       paddingVertical: 6,
       minHeight: 34,
+      ...WEB_INTERACTIVE,
     },
     profileBtnText: { color: colors.primaryText, fontWeight: '700', fontSize: 12 },
     searchRow: {
@@ -480,6 +510,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.border,
       backgroundColor: colors.surface,
+      ...WEB_INTERACTIVE,
     },
     chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
     chipVegActive: { backgroundColor: colors.veg, borderColor: colors.veg },
@@ -518,6 +549,11 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.border,
       gap: SPACE.sm,
       ...SHADOWS.card,
+      ...WEB_INTERACTIVE,
+    },
+    cardHovered: {
+      borderColor: colors.primaryBorder,
+      transform: [{ translateY: -1 }],
     },
     cardClosed: { opacity: 0.72 },
     cardPressed: { opacity: 0.9, transform: [{ scale: 0.992 }] },

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { Stack, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -35,6 +35,43 @@ function RootNavigator() {
   const router = useRouter();
   const rootNavState = useRootNavigationState();
   const navReady = Boolean(rootNavState?.key);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const styleId = 'twiggy-web-perf';
+    let el = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!el) {
+      el = document.createElement('style');
+      el.id = styleId;
+      document.head.appendChild(el);
+    }
+    const thumb = scheme === 'dark' ? 'rgba(245, 240, 234, 0.22)' : 'rgba(28, 25, 23, 0.2)';
+    el.textContent = `
+      html, body, #root {
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        overscroll-behavior-y: none;
+        background-color: ${colors.bg};
+      }
+      * {
+        -webkit-tap-highlight-color: transparent;
+      }
+      ::-webkit-scrollbar { width: 8px; height: 8px; }
+      ::-webkit-scrollbar-track { background: transparent; }
+      ::-webkit-scrollbar-thumb { background: ${thumb}; border-radius: 999px; }
+      @keyframes twiggyShimmerPulse {
+        0%, 100% { opacity: 0.58; }
+        50% { opacity: 1; }
+      }
+      @keyframes twiggyShimmerSweep {
+        0% { transform: translateX(-110px); }
+        100% { transform: translateX(220px); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+      }
+    `;
+  }, [scheme, colors.bg]);
 
   useEffect(() => {
     if (!navReady || isBootstrapping || bootstrapError) return;

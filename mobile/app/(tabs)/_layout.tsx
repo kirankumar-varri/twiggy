@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { memo, useMemo } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -6,11 +6,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../../src/context/AppContext.tsx';
 import { AppIcon } from '../../src/components/AppIcon.tsx';
 import { useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
-import { RADII, SHADOWS } from '../../src/theme/tokens.ts';
+import { RADII, SHADOWS, WEB_INTERACTIVE } from '../../src/theme/tokens.ts';
 
 type TabIconName = React.ComponentProps<typeof Ionicons>['name'];
 
-function TabIconPill({
+const TabIconPill = memo(function TabIconPill({
   name,
   focused,
   color,
@@ -28,7 +28,7 @@ function TabIconPill({
       <AppIcon name={name} size={size || 23} color={color} />
     </View>
   );
-}
+});
 
 export default function TabsLayout() {
   const { cart } = useApp();
@@ -41,29 +41,32 @@ export default function TabsLayout() {
   const tabBarHeight = 58 + bottomInset;
   const badgeText = itemCount > 0 ? (itemCount > 99 ? '99+' : itemCount) : undefined;
 
+  const screenOptions = useMemo(
+    () => ({
+      tabBarActiveTintColor: colors.primaryText,
+      tabBarInactiveTintColor: colors.tabBarInactive,
+      tabBarHideOnKeyboard: true,
+      tabBarShowLabel: true,
+      tabBarLabelStyle: styles.label,
+      tabBarItemStyle: styles.item,
+      tabBarStyle: [
+        styles.tabBar,
+        {
+          height: tabBarHeight,
+          paddingBottom: bottomInset,
+        },
+      ],
+      tabBarBadgeStyle: styles.badge,
+      headerStyle: { backgroundColor: colors.surface },
+      headerTintColor: colors.text,
+      headerTitleStyle: { fontWeight: '700' as const, fontSize: 18 },
+      headerShadowVisible: false,
+    }),
+    [colors, styles, tabBarHeight, bottomInset],
+  );
+
   return (
-    <Tabs
-      screenOptions={{
-        tabBarActiveTintColor: colors.primaryText,
-        tabBarInactiveTintColor: colors.tabBarInactive,
-        tabBarHideOnKeyboard: true,
-        tabBarShowLabel: true,
-        tabBarLabelStyle: styles.label,
-        tabBarItemStyle: styles.item,
-        tabBarStyle: [
-          styles.tabBar,
-          {
-            height: tabBarHeight,
-            paddingBottom: bottomInset,
-          },
-        ],
-        tabBarBadgeStyle: styles.badge,
-        headerStyle: { backgroundColor: colors.surface },
-        headerTintColor: colors.text,
-        headerTitleStyle: { fontWeight: '700', fontSize: 18 },
-        headerShadowVisible: false,
-      }}
-    >
+    <Tabs screenOptions={screenOptions}>
       <Tabs.Screen
         name="index"
         options={{
@@ -135,11 +138,12 @@ export default function TabsLayout() {
 
 const tabStyles = StyleSheet.create({
   iconPill: {
-    minWidth: 48,
+    width: 48,
     height: 30,
     borderRadius: RADII.pill,
     alignItems: 'center',
     justifyContent: 'center',
+    ...WEB_INTERACTIVE,
   },
 });
 

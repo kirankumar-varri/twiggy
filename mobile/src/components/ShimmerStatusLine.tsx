@@ -1,20 +1,23 @@
-import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
+import React, { memo, useEffect, useMemo, useRef } from 'react';
+import { Animated, Easing, Platform, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { AppIcon } from './AppIcon.tsx';
 import { useThemeColors, type ThemeColors } from '../theme/colors.ts';
 import { RADII, SPACE } from '../theme/tokens.ts';
 
 /**
  * Single warm plain-language shimmering status line shown while an assistant
- * step is in progress. Uses React Native's built-in Animated API only.
+ * step is in progress. Uses GPU CSS keyframes on web to avoid JS-thread animation
+ * jank, and native-driver Animated loops on iOS/Android.
  */
-export function ShimmerStatusLine({ label }: { label: string }) {
+export const ShimmerStatusLine = memo(function ShimmerStatusLine({ label }: { label: string }) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const isWeb = Platform.OS === 'web';
   const pulse = useRef(new Animated.Value(0)).current;
   const sweep = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (isWeb) return;
     const pulseAnim = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, {
@@ -48,7 +51,21 @@ export function ShimmerStatusLine({ label }: { label: string }) {
       pulseAnim.stop();
       sweepAnim.stop();
     };
-  }, [pulse, sweep]);
+  }, [isWeb, pulse, sweep]);
+
+  if (isWeb) {
+    return (
+      <View style={styles.container} accessibilityRole="text" accessibilityLiveRegion="polite">
+        <View style={[styles.labelRow, styles.webPulse]}>
+          <AppIcon name="sparkles-outline" size={14} color={colors.primaryText} />
+          <Text style={styles.label}>{label}…</Text>
+        </View>
+        <View style={styles.track}>
+          <View style={[styles.highlight, styles.webSweep]} />
+        </View>
+      </View>
+    );
+  }
 
   const textOpacity = pulse.interpolate({
     inputRange: [0, 1],
@@ -73,7 +90,7 @@ export function ShimmerStatusLine({ label }: { label: string }) {
       </View>
     </View>
   );
-}
+});
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
@@ -106,5 +123,25 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.shimmerHighlight,
       opacity: 0.95,
     },
+    webPulse:
+      Platform.OS === 'web'
+        ? ({
+            animationName: 'twiggyShimmerPulse',
+            animationDuration: '1.7s',
+            animationTimingFunction: 'ease-in-out',
+            animationIterationCount: 'infinite',
+            willChange: 'opacity',
+          } as unknown as ViewStyle)
+        : {},
+    webSweep:
+      Platform.OS === 'web'
+        ? ({
+            animationName: 'twiggyShimmerSweep',
+            animationDuration: '1.45s',
+            animationTimingFunction: 'ease-in-out',
+            animationIterationCount: 'infinite',
+            willChange: 'transform',
+          } as unknown as ViewStyle)
+        : {},
   });
 }

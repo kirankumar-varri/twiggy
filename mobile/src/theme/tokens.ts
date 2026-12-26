@@ -38,6 +38,22 @@ export const TYPOGRAPHY: Record<string, TextStyle> = {
   micro: { fontSize: 11, lineHeight: 14, fontWeight: '700', letterSpacing: 0.2 },
 };
 
+/**
+ * Shared web-only interactive style hint (pointer cursor, crisp 140ms GPU transitions,
+ * no 300ms tap delay, and no accidental text highlight on buttons/chips).
+ */
+export const WEB_INTERACTIVE: ViewStyle =
+  Platform.OS === 'web'
+    ? ({
+        cursor: 'pointer',
+        userSelect: 'none',
+        touchAction: 'manipulation',
+        transitionProperty: 'opacity, transform, background-color, border-color, box-shadow',
+        transitionDuration: '140ms',
+        transitionTimingFunction: 'cubic-bezier(0.2, 0, 0, 1)',
+      } as unknown as ViewStyle)
+    : {};
+
 export const SHADOWS: Record<'card' | 'tabBar' | 'floating', ViewStyle> = {
   card: Platform.select<ViewStyle>({
     ios: {
@@ -47,6 +63,9 @@ export const SHADOWS: Record<'card' | 'tabBar' | 'floating', ViewStyle> = {
       shadowRadius: 8,
     },
     android: { elevation: 2 },
+    web: {
+      boxShadow: '0 1px 3px rgba(28, 25, 23, 0.06), 0 1px 2px rgba(28, 25, 23, 0.04)',
+    } as unknown as ViewStyle,
     default: {},
   }),
   tabBar: Platform.select<ViewStyle>({
@@ -57,6 +76,9 @@ export const SHADOWS: Record<'card' | 'tabBar' | 'floating', ViewStyle> = {
       shadowRadius: 10,
     },
     android: { elevation: 8 },
+    web: {
+      boxShadow: '0 -1px 6px rgba(28, 25, 23, 0.06)',
+    } as unknown as ViewStyle,
     default: {},
   }),
   floating: Platform.select<ViewStyle>({
@@ -67,6 +89,9 @@ export const SHADOWS: Record<'card' | 'tabBar' | 'floating', ViewStyle> = {
       shadowRadius: 12,
     },
     android: { elevation: 6 },
+    web: {
+      boxShadow: '0 4px 12px rgba(28, 25, 23, 0.12)',
+    } as unknown as ViewStyle,
     default: {},
   }),
 };

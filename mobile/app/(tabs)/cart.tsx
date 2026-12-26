@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -24,7 +24,7 @@ import {
 import type { Cart, UpdateCartItemResult } from '../../src/graphql/types.ts';
 import { GraphQLClientError } from '../../src/api/graphqlClient.ts';
 import { useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
-import { RADII, SHADOWS, SPACE, TYPOGRAPHY } from '../../src/theme/tokens.ts';
+import { RADII, SHADOWS, SPACE, TYPOGRAPHY, WEB_INTERACTIVE } from '../../src/theme/tokens.ts';
 
 export default function CartScreen() {
   const { client, cart, user, refreshCart, setCartState } = useApp();
@@ -47,9 +47,21 @@ export default function CartScreen() {
     }, [refreshCart]),
   );
 
-  const updateQty = async (dishId: string, nextQty: number) => {
+  const updateQty = useCallback(async (dishId: string, nextQty: number) => {
+    const previousCart = cart;
     setBusyDishId(dishId);
     setError(null);
+    // Optimistic quantity feedback so +/- taps feel instant even while Render warms up.
+    if (previousCart) {
+      const nextItems = previousCart.items
+        .map((it) =>
+          it.dishId === dishId
+            ? { ...it, quantity: nextQty, lineTotalPaise: it.unitPricePaise * nextQty }
+            : it,
+        )
+        .filter((it) => it.quantity > 0);
+      setCartState({ ...previousCart, items: nextItems });
+    }
     try {
       const data = await client.request<{ updateCartItem: UpdateCartItemResult }>('UpdateCartItem', {
         dishId,
@@ -57,11 +69,13 @@ export default function CartScreen() {
       });
       const result = data.updateCartItem;
       if (result.__typename === 'PolicyViolation') {
+        if (previousCart) setCartState(previousCart);
         setError(getErrorPresentation(result.code, result.message));
       } else {
         setCartState(result);
       }
     } catch (err) {
+      if (previousCart) setCartState(previousCart);
       if (err instanceof GraphQLClientError) {
         if (err.kind === 'unconfigured') {
           setError(getApiNotConfiguredPresentation());
@@ -76,7 +90,7 @@ export default function CartScreen() {
     } finally {
       setBusyDishId(null);
     }
-  };
+  }, [cart, client, setCartState]);
 
   const clearCart = async () => {
     setError(null);
@@ -207,46 +221,15 @@ export default function CartScreen() {
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>Items</Text>
             {cart!.items.map((item, idx) => (
-              <View
+              <CartItemRow
                 key={item.dishId}
-                style={[styles.itemRow, idx === cart!.items.length - 1 && styles.itemRowLast]}
-              >
-                <View style={styles.itemInfo}>
-                  <Text style={styles.itemName}>{item.name}</Text>
-                  <Text style={styles.itemMeta}>{formatPaise(item.unitPricePaise)} each</Text>
-                  {!item.safe ? (
-                    <Text style={styles.flagDanger}>Unsafe: {item.unsafeReasons.join('; ')}</Text>
-                  ) : null}
-                </View>
-
-                <View style={styles.qtyControls}>
-                  <Pressable
-                    style={({ pressed }) => [styles.qtyBtn, pressed && styles.pressed]}
-                    disabled={busyDishId === item.dishId}
-                    onPress={() => updateQty(item.dishId, item.quantity - 1)}
-                    accessibilityLabel={`Decrease quantity of ${item.name}`}
-                    accessibilityRole="button"
-                  >
-                    <AppIcon name="remove" size={14} color={colors.text} />
-                  </Pressable>
-                  {busyDishId === item.dishId ? (
-                    <ActivityIndicator size="small" color={colors.primaryText} style={styles.qtyValue} />
-                  ) : (
-                    <Text style={styles.qtyValue}>{item.quantity}</Text>
-                  )}
-                  <Pressable
-                    style={({ pressed }) => [styles.qtyBtn, pressed && styles.pressed]}
-                    disabled={busyDishId === item.dishId}
-                    onPress={() => updateQty(item.dishId, item.quantity + 1)}
-                    accessibilityLabel={`Increase quantity of ${item.name}`}
-                    accessibilityRole="button"
-                  >
-                    <AppIcon name="add" size={14} color={colors.text} />
-                  </Pressable>
-                </View>
-
-                <Text style={styles.lineTotal}>{formatPaise(item.lineTotalPaise)}</Text>
-              </View>
+                item={item}
+                isLast={idx === cart!.items.length - 1}
+                isBusy={busyDishId === item.dishId}
+                colors={colors}
+                styles={styles}
+                onUpdateQty={updateQty}
+              />
             ))}
           </View>
 
@@ -299,6 +282,62 @@ export default function CartScreen() {
     </ScrollView>
   );
 }
+
+const CartItemRow = memo(function CartItemRow({
+  item,
+  isLast,
+  isBusy,
+  colors,
+  styles,
+  onUpdateQty,
+}: {
+  item: Cart['items'][number];
+  isLast: boolean;
+  isBusy: boolean;
+  colors: ThemeColors;
+  styles: ReturnType<typeof createStyles>;
+  onUpdateQty: (dishId: string, nextQty: number) => void;
+}) {
+  return (
+    <View style={[styles.itemRow, isLast && styles.itemRowLast]}>
+      <View style={styles.itemInfo}>
+        <Text style={styles.itemName}>{item.name}</Text>
+        <Text style={styles.itemMeta}>{formatPaise(item.unitPricePaise)} each</Text>
+        {!item.safe ? (
+          <Text style={styles.flagDanger}>Unsafe: {item.unsafeReasons.join('; ')}</Text>
+        ) : null}
+      </View>
+
+      <View style={styles.qtyControls}>
+        <Pressable
+          style={({ pressed }) => [styles.qtyBtn, pressed && styles.pressed]}
+          disabled={isBusy}
+          onPress={() => onUpdateQty(item.dishId, item.quantity - 1)}
+          accessibilityLabel={`Decrease quantity of ${item.name}`}
+          accessibilityRole="button"
+        >
+          <AppIcon name="remove" size={14} color={colors.text} />
+        </Pressable>
+        {isBusy ? (
+          <ActivityIndicator size="small" color={colors.primaryText} style={styles.qtyValue} />
+        ) : (
+          <Text style={styles.qtyValue}>{item.quantity}</Text>
+        )}
+        <Pressable
+          style={({ pressed }) => [styles.qtyBtn, pressed && styles.pressed]}
+          disabled={isBusy}
+          onPress={() => onUpdateQty(item.dishId, item.quantity + 1)}
+          accessibilityLabel={`Increase quantity of ${item.name}`}
+          accessibilityRole="button"
+        >
+          <AppIcon name="add" size={14} color={colors.text} />
+        </Pressable>
+      </View>
+
+      <Text style={styles.lineTotal}>{formatPaise(item.lineTotalPaise)}</Text>
+    </View>
+  );
+});
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
@@ -388,6 +427,7 @@ function createStyles(colors: ThemeColors) {
       borderRadius: 6,
       alignItems: 'center',
       justifyContent: 'center',
+      ...WEB_INTERACTIVE,
     },
     qtyValue: {
       fontSize: 13.5,

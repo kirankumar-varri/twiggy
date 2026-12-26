@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  FlatList,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -36,7 +37,7 @@ import {
 } from '../../src/errors/errorMap.ts';
 import { toSafePlainText } from '../../src/security/safeText.ts';
 import { useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
-import { RADII, SHADOWS, SPACE, TOUCH_TARGET } from '../../src/theme/tokens.ts';
+import { RADII, SHADOWS, SPACE, TOUCH_TARGET, WEB_INTERACTIVE } from '../../src/theme/tokens.ts';
 
 interface ChatMessage {
   id: string;
@@ -72,7 +73,6 @@ export default function ChatScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
-  const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [activeAssistantId, setActiveAssistantId] = useState<string | null>(null);
   const [statusText, setStatusText] = useState<ChatStatusText>(CHAT_STATUS_TEXT.searching);
@@ -80,7 +80,7 @@ export default function ChatScreen() {
   const abortRef = useRef<AbortController | null>(null);
   const sendingRef = useRef(false);
   const sessionIdRef = useRef<string>(createChatSessionId());
-  const scrollRef = useRef<ScrollView | null>(null);
+  const listRef = useRef<FlatList<ChatMessage> | null>(null);
   const resyncActionRef = useRef<() => Promise<void>>(async () => undefined);
   resyncActionRef.current = async () => {
     try {
@@ -106,7 +106,7 @@ export default function ChatScreen() {
     };
   }, []);
 
-  const handleCancel = () => {
+  const handleCancel = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
     sendingRef.current = false;
@@ -114,18 +114,18 @@ export default function ChatScreen() {
     setStreaming(false);
     setActiveAssistantId(null);
     setStatusText(CHAT_STATUS_TEXT.searching);
-  };
+  }, []);
 
-  const handleNewChat = () => {
+  const handleNewChat = useCallback(() => {
     if (sendingRef.current) return;
     sessionIdRef.current = createChatSessionId();
     setError(null);
     setActiveAssistantId(null);
     setStatusText(CHAT_STATUS_TEXT.searching);
     setMessages([WELCOME_MESSAGE]);
-  };
+  }, []);
 
-  const handleEvent = (assistantId: string, event: AgentStreamEvent) => {
+  const handleEvent = useCallback((assistantId: string, event: AgentStreamEvent) => {
     if (event.type === 'token') {
       const chunk = typeof event.data.text === 'string' ? event.data.text : '';
       if (!chunk) return;
@@ -186,14 +186,13 @@ export default function ChatScreen() {
       setMessages((prev) => prev.filter((m) => m.id !== assistantId || m.text.length > 0 || Boolean(m.card)));
       setError(getErrorPresentation(code, msg));
     }
-  };
+  }, [refreshCart]);
 
-  const sendMessage = async (rawText: string) => {
+  const sendMessage = useCallback(async (rawText: string) => {
     const trimmed = rawText.trim();
     if (!trimmed || sendingRef.current || streaming) return;
 
     setError(null);
-    setInput('');
 
     if (!isApiConfigured && !isMockMode) {
       setError(getApiNotConfiguredPresentation());
@@ -274,23 +273,43 @@ export default function ChatScreen() {
       setActiveAssistantId(null);
       setStatusText(CHAT_STATUS_TEXT.searching);
     }
-  };
+  }, [apiBaseUrl, handleEvent, isApiConfigured, isMockMode, signOut, streaming, tokenStore]);
 
   const needsAllergenProfile = user?.allergenProfileCompleted === false;
 
-  return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 92 : 76}
-    >
-      <ScrollView
-        ref={scrollRef}
-        style={styles.messages}
-        contentContainerStyle={styles.messagesContent}
-        onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
-        keyboardShouldPersistTaps="handled"
-      >
+  const keyExtractor = useCallback((item: ChatMessage) => item.id, []);
+  const handleOpenCart = useCallback(() => router.push('/(tabs)/cart'), [router]);
+  const handleOpenCheckout = useCallback(() => router.push('/checkout'), [router]);
+  const handleOpenOrder = useCallback(
+    (orderId: string) => router.push({ pathname: '/orders/[id]', params: { id: orderId } }),
+    [router],
+  );
+  const handleContentSizeChange = useCallback(() => {
+    listRef.current?.scrollToEnd({ animated: true });
+  }, []);
+
+  const renderMessage = useCallback(
+    ({ item }: { item: ChatMessage }) => (
+      <ChatMessageRow
+        msg={item}
+        isActiveAssistant={streaming && item.role === 'assistant' && item.id === activeAssistantId}
+        statusText={statusText}
+        colors={colors}
+        styles={styles}
+        onOpenCart={handleOpenCart}
+        onOpenCheckout={handleOpenCheckout}
+        onOpenOrder={handleOpenOrder}
+      />
+    ),
+    [activeAssistantId, colors, handleOpenCart, handleOpenCheckout, handleOpenOrder, statusText, streaming, styles],
+  );
+
+  const listHeader = useMemo(() => {
+    if (!needsAllergenProfile && !(!isApiConfigured && !isMockMode) && !error) {
+      return null;
+    }
+    return (
+      <View style={styles.headerStack}>
         {needsAllergenProfile ? (
           <AllergenPromptCard onPress={() => router.push('/profile')} />
         ) : null}
@@ -306,94 +325,32 @@ export default function ChatScreen() {
             onDismiss={() => setError(null)}
           />
         ) : null}
+      </View>
+    );
+  }, [error, isApiConfigured, isMockMode, needsAllergenProfile, router, styles.headerStack]);
 
-        {messages.map((msg) => {
-          const isActiveAssistant = streaming && msg.role === 'assistant' && msg.id === activeAssistantId;
-          const isUser = msg.role === 'user';
-          return (
-            <View
-              key={msg.id}
-              style={[styles.messageRow, isUser ? styles.messageRowUser : styles.messageRowAssistant]}
-            >
-              {!isUser ? (
-                <View style={styles.avatar}>
-                  <AppIcon name="sparkles" size={14} color={colors.primaryText} />
-                </View>
-              ) : null}
-              <View style={[styles.bubble, isUser ? styles.userBubble : styles.assistantBubble]}>
-                {msg.text.length > 0 ? (
-                  <Text style={[styles.bubbleText, isUser && styles.userBubbleText]}>
-                    {msg.text}
-                  </Text>
-                ) : null}
-
-                {isActiveAssistant ? <ShimmerStatusLine label={statusText} /> : null}
-
-                {msg.card?.kind === 'cart_updated' ? (
-                  <Pressable
-                    style={({ pressed }) => [styles.inlineCard, pressed && styles.pressed]}
-                    onPress={() => router.push('/(tabs)/cart')}
-                    accessibilityRole="button"
-                  >
-                    <View style={styles.inlineCardLeft}>
-                      <AppIcon name="cart-outline" size={16} color={colors.primaryText} />
-                      <Text style={styles.inlineCardTitle}>
-                        Cart updated{msg.card.revision ? ` (rev #${msg.card.revision})` : ''}
-                      </Text>
-                    </View>
-                    <View style={styles.inlineActionRow}>
-                      <Text style={styles.inlineCardAction}>Open cart</Text>
-                      <AppIcon name="chevron-forward" size={14} color={colors.primaryText} />
-                    </View>
-                  </Pressable>
-                ) : null}
-
-                {msg.card?.kind === 'approval_required' ? (
-                  <Pressable
-                    style={({ pressed }) => [styles.inlineCard, styles.approvalCard, pressed && styles.pressed]}
-                    onPress={() => router.push('/checkout')}
-                    accessibilityRole="button"
-                  >
-                    <View style={styles.inlineCardLeft}>
-                      <AppIcon name="shield-checkmark-outline" size={16} color={colors.warningText} />
-                      <Text style={styles.inlineCardTitle}>Explicit approval required</Text>
-                    </View>
-                    <View style={styles.inlineActionRow}>
-                      <Text style={styles.approvalCardAction}>Review in Checkout</Text>
-                      <AppIcon name="chevron-forward" size={14} color={colors.warningText} />
-                    </View>
-                  </Pressable>
-                ) : null}
-
-                {msg.card?.kind === 'order_tracking' ? (
-                  <Pressable
-                    style={({ pressed }) => [styles.inlineCard, styles.trackingCard, pressed && styles.pressed]}
-                    onPress={() =>
-                      router.push({
-                        pathname: '/orders/[id]',
-                        params: { id: msg.card!.kind === 'order_tracking' ? msg.card!.orderId : '' },
-                      })
-                    }
-                    accessibilityRole="button"
-                  >
-                    <View style={styles.inlineCardLeft}>
-                      <AppIcon name="bicycle-outline" size={16} color={colors.infoText} />
-                      <Text style={styles.inlineCardTitle}>
-                        Order {msg.card.status}
-                        {msg.card.etaMinutes ? ` • ETA ${msg.card.etaMinutes}m` : ''}
-                      </Text>
-                    </View>
-                    <View style={styles.inlineActionRow}>
-                      <Text style={styles.trackingCardAction}>Track order</Text>
-                      <AppIcon name="chevron-forward" size={14} color={colors.infoText} />
-                    </View>
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
-          );
-        })}
-      </ScrollView>
+  return (
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 92 : 76}
+    >
+      <FlatList
+        ref={listRef}
+        style={styles.messages}
+        contentContainerStyle={styles.messagesContent}
+        data={messages}
+        keyExtractor={keyExtractor}
+        renderItem={renderMessage}
+        ListHeaderComponent={listHeader}
+        extraData={streaming ? `${activeAssistantId}:${statusText}` : null}
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        windowSize={9}
+        removeClippedSubviews={Platform.OS !== 'web'}
+        onContentSizeChange={handleContentSizeChange}
+        keyboardShouldPersistTaps="handled"
+      />
 
       <ScrollView
         horizontal
@@ -433,52 +390,181 @@ export default function ChatScreen() {
         ))}
       </ScrollView>
 
-      <View style={styles.composer}>
-        <TextInput
-          style={styles.input}
-          value={input}
-          onChangeText={setInput}
-          placeholder="Ask Genie for safe dishes or cart..."
-          placeholderTextColor={colors.textMuted}
-          editable={!streaming}
-          returnKeyType="send"
-          onSubmitEditing={() => sendMessage(input)}
-        />
-        {streaming ? (
-          <Pressable
-            style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
-            onPress={handleCancel}
-            accessibilityRole="button"
-            accessibilityLabel="Stop response"
-          >
-            <ActivityIndicator size="small" color={colors.textInverse} />
-            <Text style={styles.sendText}>Stop</Text>
-          </Pressable>
-        ) : (
-          <Pressable
-            style={({ pressed }) => [
-              styles.sendBtn,
-              !input.trim() && styles.disabled,
-              pressed && Boolean(input.trim()) && styles.pressed,
-            ]}
-            onPress={() => sendMessage(input)}
-            disabled={!input.trim()}
-            accessibilityRole="button"
-            accessibilityLabel="Send message"
-          >
-            <AppIcon name="send" size={16} color={colors.textInverse} />
-          </Pressable>
-        )}
-      </View>
+      <ChatComposer
+        streaming={streaming}
+        colors={colors}
+        styles={styles}
+        onSend={sendMessage}
+        onCancel={handleCancel}
+      />
     </KeyboardAvoidingView>
   );
 }
+
+const ChatMessageRow = memo(function ChatMessageRow({
+  msg,
+  isActiveAssistant,
+  statusText,
+  colors,
+  styles,
+  onOpenCart,
+  onOpenCheckout,
+  onOpenOrder,
+}: {
+  msg: ChatMessage;
+  isActiveAssistant: boolean;
+  statusText: ChatStatusText;
+  colors: ThemeColors;
+  styles: ReturnType<typeof createStyles>;
+  onOpenCart: () => void;
+  onOpenCheckout: () => void;
+  onOpenOrder: (orderId: string) => void;
+}) {
+  const isUser = msg.role === 'user';
+  return (
+    <View style={[styles.messageRow, isUser ? styles.messageRowUser : styles.messageRowAssistant]}>
+      {!isUser ? (
+        <View style={styles.avatar}>
+          <AppIcon name="sparkles" size={14} color={colors.primaryText} />
+        </View>
+      ) : null}
+      <View style={[styles.bubble, isUser ? styles.userBubble : styles.assistantBubble]}>
+        {msg.text.length > 0 ? (
+          <Text style={[styles.bubbleText, isUser && styles.userBubbleText]}>{msg.text}</Text>
+        ) : null}
+
+        {isActiveAssistant ? <ShimmerStatusLine label={statusText} /> : null}
+
+        {msg.card?.kind === 'cart_updated' ? (
+          <Pressable
+            style={({ pressed }) => [styles.inlineCard, pressed && styles.pressed]}
+            onPress={onOpenCart}
+            accessibilityRole="button"
+          >
+            <View style={styles.inlineCardLeft}>
+              <AppIcon name="cart-outline" size={16} color={colors.primaryText} />
+              <Text style={styles.inlineCardTitle}>
+                Cart updated{msg.card.revision ? ` (rev #${msg.card.revision})` : ''}
+              </Text>
+            </View>
+            <View style={styles.inlineActionRow}>
+              <Text style={styles.inlineCardAction}>Open cart</Text>
+              <AppIcon name="chevron-forward" size={14} color={colors.primaryText} />
+            </View>
+          </Pressable>
+        ) : null}
+
+        {msg.card?.kind === 'approval_required' ? (
+          <Pressable
+            style={({ pressed }) => [styles.inlineCard, styles.approvalCard, pressed && styles.pressed]}
+            onPress={onOpenCheckout}
+            accessibilityRole="button"
+          >
+            <View style={styles.inlineCardLeft}>
+              <AppIcon name="shield-checkmark-outline" size={16} color={colors.warningText} />
+              <Text style={styles.inlineCardTitle}>Explicit approval required</Text>
+            </View>
+            <View style={styles.inlineActionRow}>
+              <Text style={styles.approvalCardAction}>Review in Checkout</Text>
+              <AppIcon name="chevron-forward" size={14} color={colors.warningText} />
+            </View>
+          </Pressable>
+        ) : null}
+
+        {msg.card?.kind === 'order_tracking' ? (
+          <Pressable
+            style={({ pressed }) => [styles.inlineCard, styles.trackingCard, pressed && styles.pressed]}
+            onPress={() => onOpenOrder(msg.card!.kind === 'order_tracking' ? msg.card!.orderId : '')}
+            accessibilityRole="button"
+          >
+            <View style={styles.inlineCardLeft}>
+              <AppIcon name="bicycle-outline" size={16} color={colors.infoText} />
+              <Text style={styles.inlineCardTitle}>
+                Order {msg.card.status}
+                {msg.card.etaMinutes ? ` • ETA ${msg.card.etaMinutes}m` : ''}
+              </Text>
+            </View>
+            <View style={styles.inlineActionRow}>
+              <Text style={styles.trackingCardAction}>Track order</Text>
+              <AppIcon name="chevron-forward" size={14} color={colors.infoText} />
+            </View>
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+});
+
+const ChatComposer = memo(function ChatComposer({
+  streaming,
+  colors,
+  styles,
+  onSend,
+  onCancel,
+}: {
+  streaming: boolean;
+  colors: ThemeColors;
+  styles: ReturnType<typeof createStyles>;
+  onSend: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const [input, setInput] = useState('');
+  const canSend = Boolean(input.trim()) && !streaming;
+
+  const submit = () => {
+    const trimmed = input.trim();
+    if (!trimmed || streaming) return;
+    setInput('');
+    onSend(trimmed);
+  };
+
+  return (
+    <View style={styles.composer}>
+      <TextInput
+        style={styles.input}
+        value={input}
+        onChangeText={setInput}
+        placeholder="Ask Genie for safe dishes or cart..."
+        placeholderTextColor={colors.textMuted}
+        editable={!streaming}
+        returnKeyType="send"
+        onSubmitEditing={submit}
+      />
+      {streaming ? (
+        <Pressable
+          style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
+          onPress={onCancel}
+          accessibilityRole="button"
+          accessibilityLabel="Stop response"
+        >
+          <ActivityIndicator size="small" color={colors.textInverse} />
+          <Text style={styles.sendText}>Stop</Text>
+        </Pressable>
+      ) : (
+        <Pressable
+          style={({ pressed }) => [
+            styles.sendBtn,
+            !canSend && styles.disabled,
+            pressed && canSend && styles.pressed,
+          ]}
+          onPress={submit}
+          disabled={!canSend}
+          accessibilityRole="button"
+          accessibilityLabel="Send message"
+        >
+          <AppIcon name="send" size={16} color={colors.textInverse} />
+        </Pressable>
+      )}
+    </View>
+  );
+});
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.bg },
     messages: { flex: 1 },
     messagesContent: { padding: SPACE.lg, gap: SPACE.md, paddingBottom: SPACE.xl },
+    headerStack: { gap: SPACE.md, marginBottom: SPACE.xs },
     messageRow: {
       flexDirection: 'row',
       alignItems: 'flex-end',
@@ -527,6 +613,7 @@ function createStyles(colors: ThemeColors) {
       borderRadius: RADII.sm,
       padding: 10,
       gap: 6,
+      ...WEB_INTERACTIVE,
     },
     inlineCardLeft: {
       flexDirection: 'row',
@@ -567,6 +654,7 @@ function createStyles(colors: ThemeColors) {
       paddingHorizontal: 12,
       paddingVertical: 7,
       borderRadius: RADII.pill,
+      ...WEB_INTERACTIVE,
     },
     newChatChip: {
       backgroundColor: colors.primarySoft,
@@ -602,6 +690,7 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.primary,
       justifyContent: 'center',
       alignItems: 'center',
+      ...WEB_INTERACTIVE,
     },
     cancelBtn: {
       flexDirection: 'row',
@@ -612,6 +701,7 @@ function createStyles(colors: ThemeColors) {
       paddingHorizontal: 14,
       justifyContent: 'center',
       alignItems: 'center',
+      ...WEB_INTERACTIVE,
     },
     sendText: { color: colors.textInverse, fontWeight: '700', fontSize: 13.5 },
     pressed: { opacity: 0.85 },

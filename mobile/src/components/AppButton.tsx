@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { memo, useMemo } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { AppIcon, type IoniconName } from './AppIcon.tsx';
 import { useThemeColors, type ThemeColors } from '../theme/colors.ts';
-import { RADII, SPACE, TOUCH_TARGET } from '../theme/tokens.ts';
+import { RADII, SPACE, TOUCH_TARGET, WEB_INTERACTIVE } from '../theme/tokens.ts';
 
 export type AppButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost';
 export type AppButtonSize = 'sm' | 'md' | 'lg';
@@ -32,7 +32,7 @@ export interface AppButtonProps {
  * Shared themed button component ensuring consistent typography, touch targets (44-48px),
  * pressed/disabled/loading states, and strong WCAG contrast across light & dark modes.
  */
-export function AppButton({
+export const AppButton = memo(function AppButton({
   label,
   onPress,
   variant = 'primary',
@@ -60,15 +60,20 @@ export function AppButton({
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled: isDisabled, busy: loading }}
       hitSlop={size === 'sm' ? 4 : undefined}
-      style={({ pressed }) => [
-        styles.base,
-        styles[`size_${size}`],
-        styles[`variant_${variant}`],
-        fullWidth && styles.fullWidth,
-        isDisabled && styles.disabled,
-        pressed && !isDisabled && styles[`pressed_${variant}`],
-        style,
-      ]}
+      style={(state) => {
+        const hovered = (state as { hovered?: boolean }).hovered;
+        return [
+          styles.base,
+          styles[`size_${size}`],
+          styles[`variant_${variant}`],
+          fullWidth && styles.fullWidth,
+          isDisabled && styles.disabled,
+          hovered && !isDisabled && styles[`hovered_${variant}`],
+          state.pressed && !isDisabled && styles[`pressed_${variant}`],
+          state.pressed && !isDisabled && styles.pressedScale,
+          style,
+        ];
+      }}
     >
       {loading ? (
         <ActivityIndicator size="small" color={fgColor} />
@@ -91,7 +96,7 @@ export function AppButton({
       )}
     </Pressable>
   );
-}
+});
 
 function getForegroundColor(colors: ThemeColors, variant: AppButtonVariant): string {
   switch (variant) {
@@ -115,6 +120,7 @@ function createStyles(colors: ThemeColors) {
       gap: SPACE.xs + 2,
       borderRadius: RADII.md,
       borderWidth: 1,
+      ...WEB_INTERACTIVE,
     },
     fullWidth: {
       width: '100%',
@@ -152,6 +158,21 @@ function createStyles(colors: ThemeColors) {
     variant_ghost: {
       backgroundColor: 'transparent',
       borderColor: 'transparent',
+    },
+    hovered_primary: {
+      opacity: 0.92,
+    },
+    hovered_secondary: {
+      backgroundColor: colors.border,
+    },
+    hovered_danger: {
+      opacity: 0.92,
+    },
+    hovered_ghost: {
+      backgroundColor: colors.primarySoft,
+    },
+    pressedScale: {
+      transform: [{ scale: 0.985 }],
     },
     pressed_primary: {
       backgroundColor: colors.primaryPressed,
