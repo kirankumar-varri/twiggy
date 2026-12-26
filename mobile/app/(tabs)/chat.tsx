@@ -1,7 +1,9 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   AppState,
+  Easing,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -11,8 +13,9 @@ import {
   Text,
   TextInput,
   View,
+  type ViewStyle,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import {
   createChatSessionId,
   createForegroundResyncController,
@@ -36,6 +39,8 @@ import {
   type ErrorPresentation,
 } from '../../src/errors/errorMap.ts';
 import { toSafePlainText } from '../../src/security/safeText.ts';
+import { useSpeech } from '../../src/hooks/useSpeech.ts';
+import { useVoiceInput } from '../../src/hooks/useVoiceInput.ts';
 import { useThemeColors, type ThemeColors } from '../../src/theme/colors.ts';
 import { RADII, SHADOWS, SPACE, TOUCH_TARGET, WEB_INTERACTIVE } from '../../src/theme/tokens.ts';
 
@@ -72,6 +77,18 @@ export default function ChatScreen() {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
+  const navigation = useNavigation();
+  const {
+    isSpeaking,
+    activeMessageId: speakingMessageId,
+    speechError,
+    speak,
+    toggleSpeak,
+    stop: stopSpeech,
+  } = useSpeech('en-IN');
+  const [autoRead, setAutoRead] = useState(false);
+  const autoReadRef = useRef(false);
+  autoReadRef.current = autoRead;
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
   const [streaming, setStreaming] = useState(false);
   const [activeAssistantId, setActiveAssistantId] = useState<string | null>(null);
@@ -79,6 +96,7 @@ export default function ChatScreen() {
   const [error, setError] = useState<ErrorPresentation | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const sendingRef = useRef(false);
+  const streamedTextRef = useRef('');
   const sessionIdRef = useRef<string>(createChatSessionId());
   const listRef = useRef<FlatList<ChatMessage> | null>(null);
   const resyncActionRef = useRef<() => Promise<void>>(async () => undefined);
@@ -106,6 +124,54 @@ export default function ChatScreen() {
     };
   }, []);
 
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        stopSpeech();
+      };
+    }, [stopSpeech]),
+  );
+
+  const toggleAutoRead = useCallback(() => {
+    setAutoRead((prev) => {
+      const next = !prev;
+      if (!next) {
+        stopSpeech();
+      }
+      return next;
+    });
+  }, [stopSpeech]);
+
+  useEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <Pressable
+          style={({ pressed }) => [
+            styles.headerVoiceBtn,
+            autoRead && styles.headerVoiceBtnActive,
+            pressed && styles.pressed,
+          ]}
+          onPress={toggleAutoRead}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: autoRead }}
+          accessibilityLabel={autoRead ? 'Disable auto-read replies' : 'Enable auto-read replies'}
+          {...(Platform.OS === 'web'
+            ? ({ title: autoRead ? 'Auto-read replies: On' : 'Auto-read replies: Off' } as object)
+            : {})}
+        >
+          <AppIcon
+            name={autoRead ? 'volume-high' : 'volume-mute-outline'}
+            size={16}
+            color={autoRead ? colors.textInverse : colors.text}
+          />
+          <Text style={[styles.headerVoiceText, autoRead && styles.headerVoiceTextActive]}>
+            {autoRead ? 'Auto-read on' : 'Auto-read'}
+          </Text>
+        </Pressable>
+      ),
+    });
+  }, [autoRead, colors.text, colors.textInverse, navigation, styles, toggleAutoRead]);
+
   const handleCancel = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
@@ -118,19 +184,22 @@ export default function ChatScreen() {
 
   const handleNewChat = useCallback(() => {
     if (sendingRef.current) return;
+    stopSpeech();
     sessionIdRef.current = createChatSessionId();
     setError(null);
     setActiveAssistantId(null);
     setStatusText(CHAT_STATUS_TEXT.searching);
     setMessages([WELCOME_MESSAGE]);
-  }, []);
+  }, [stopSpeech]);
 
   const handleEvent = useCallback((assistantId: string, event: AgentStreamEvent) => {
     if (event.type === 'token') {
       const chunk = typeof event.data.text === 'string' ? event.data.text : '';
       if (!chunk) return;
+      const safeChunk = toSafePlainText(chunk, 1000);
+      streamedTextRef.current += safeChunk;
       setMessages((prev) =>
-        prev.map((m) => (m.id === assistantId ? { ...m, text: m.text + toSafePlainText(chunk, 1000) } : m)),
+        prev.map((m) => (m.id === assistantId ? { ...m, text: m.text + safeChunk } : m)),
       );
       return;
     }
@@ -200,6 +269,7 @@ export default function ChatScreen() {
     }
 
     sendingRef.current = true;
+    streamedTextRef.current = '';
     const userId = `u_${Date.now()}`;
     const assistantId = `a_${Date.now() + 1}`;
     setStatusText(mapToolEventToStatusText());
@@ -210,17 +280,22 @@ export default function ChatScreen() {
     ]);
 
     if (isMockMode) {
+      const mockReply =
+        'Local mock mode is active (EXPO_PUBLIC_USE_MOCK=true). Set EXPO_PUBLIC_API_URL to stream live responses. Meanwhile you can browse restaurants, edit your cart, and test checkout directly.';
       setMessages((prev) =>
         prev.map((m) =>
           m.id === assistantId
             ? {
                 ...m,
-                text: 'Local mock mode is active (EXPO_PUBLIC_USE_MOCK=true). Set EXPO_PUBLIC_API_URL to stream live responses. Meanwhile you can browse restaurants, edit your cart, and test checkout directly.',
+                text: mockReply,
                 card: { kind: 'cart_updated' },
               }
             : m,
         ),
       );
+      if (autoReadRef.current) {
+        speak(assistantId, mockReply);
+      }
       sendingRef.current = false;
       return;
     }
@@ -259,6 +334,9 @@ export default function ChatScreen() {
         },
         onEvent: (event) => handleEvent(assistantId, event),
       });
+      if (!controller.signal.aborted && autoReadRef.current && streamedTextRef.current.trim()) {
+        speak(assistantId, streamedTextRef.current);
+      }
     } catch (err) {
       if (!controller.signal.aborted) {
         setMessages((prev) => prev.filter((m) => m.id !== assistantId || m.text.length > 0 || Boolean(m.card)));
@@ -273,7 +351,7 @@ export default function ChatScreen() {
       setActiveAssistantId(null);
       setStatusText(CHAT_STATUS_TEXT.searching);
     }
-  }, [apiBaseUrl, handleEvent, isApiConfigured, isMockMode, signOut, streaming, tokenStore]);
+  }, [apiBaseUrl, handleEvent, isApiConfigured, isMockMode, signOut, speak, streaming, tokenStore]);
 
   const needsAllergenProfile = user?.allergenProfileCompleted === false;
 
@@ -293,19 +371,33 @@ export default function ChatScreen() {
       <ChatMessageRow
         msg={item}
         isActiveAssistant={streaming && item.role === 'assistant' && item.id === activeAssistantId}
+        isSpeakingThis={isSpeaking && speakingMessageId === item.id}
         statusText={statusText}
         colors={colors}
         styles={styles}
+        onToggleSpeak={toggleSpeak}
         onOpenCart={handleOpenCart}
         onOpenCheckout={handleOpenCheckout}
         onOpenOrder={handleOpenOrder}
       />
     ),
-    [activeAssistantId, colors, handleOpenCart, handleOpenCheckout, handleOpenOrder, statusText, streaming, styles],
+    [
+      activeAssistantId,
+      colors,
+      handleOpenCart,
+      handleOpenCheckout,
+      handleOpenOrder,
+      isSpeaking,
+      speakingMessageId,
+      statusText,
+      streaming,
+      styles,
+      toggleSpeak,
+    ],
   );
 
   const listHeader = useMemo(() => {
-    if (!needsAllergenProfile && !(!isApiConfigured && !isMockMode) && !error) {
+    if (!needsAllergenProfile && !(!isApiConfigured && !isMockMode) && !error && !speechError) {
       return null;
     }
     return (
@@ -318,6 +410,13 @@ export default function ChatScreen() {
           <ErrorBanner error={getApiNotConfiguredPresentation()} />
         ) : null}
 
+        {speechError ? (
+          <View style={styles.voiceNoticeRow}>
+            <AppIcon name="volume-mute-outline" size={14} color={colors.warningText} />
+            <Text style={styles.voiceNoticeText}>{speechError}</Text>
+          </View>
+        ) : null}
+
         {error ? (
           <ErrorBanner
             error={error}
@@ -327,7 +426,9 @@ export default function ChatScreen() {
         ) : null}
       </View>
     );
-  }, [error, isApiConfigured, isMockMode, needsAllergenProfile, router, styles.headerStack]);
+  }, [colors.warningText, error, isApiConfigured, isMockMode, needsAllergenProfile, router, speechError, styles.headerStack, styles.voiceNoticeRow, styles.voiceNoticeText]);
+
+  const listExtraData = `${streaming ? `${activeAssistantId}:${statusText}` : ''}|${isSpeaking ? speakingMessageId ?? '' : ''}`;
 
   return (
     <KeyboardAvoidingView
@@ -343,7 +444,7 @@ export default function ChatScreen() {
         keyExtractor={keyExtractor}
         renderItem={renderMessage}
         ListHeaderComponent={listHeader}
-        extraData={streaming ? `${activeAssistantId}:${statusText}` : null}
+        extraData={listExtraData}
         initialNumToRender={12}
         maxToRenderPerBatch={10}
         windowSize={9}
@@ -404,23 +505,28 @@ export default function ChatScreen() {
 const ChatMessageRow = memo(function ChatMessageRow({
   msg,
   isActiveAssistant,
+  isSpeakingThis,
   statusText,
   colors,
   styles,
+  onToggleSpeak,
   onOpenCart,
   onOpenCheckout,
   onOpenOrder,
 }: {
   msg: ChatMessage;
   isActiveAssistant: boolean;
+  isSpeakingThis: boolean;
   statusText: ChatStatusText;
   colors: ThemeColors;
   styles: ReturnType<typeof createStyles>;
+  onToggleSpeak: (messageId: string, text: string) => void;
   onOpenCart: () => void;
   onOpenCheckout: () => void;
   onOpenOrder: (orderId: string) => void;
 }) {
   const isUser = msg.role === 'user';
+  const showSpeakBtn = !isUser && msg.text.length > 0 && !isActiveAssistant;
   return (
     <View style={[styles.messageRow, isUser ? styles.messageRowUser : styles.messageRowAssistant]}>
       {!isUser ? (
@@ -434,6 +540,33 @@ const ChatMessageRow = memo(function ChatMessageRow({
         ) : null}
 
         {isActiveAssistant ? <ShimmerStatusLine label={statusText} /> : null}
+
+        {showSpeakBtn ? (
+          <View style={styles.messageActions}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.speakBtn,
+                isSpeakingThis && styles.speakBtnActive,
+                pressed && styles.pressed,
+              ]}
+              onPress={() => onToggleSpeak(msg.id, msg.text)}
+              accessibilityRole="button"
+              accessibilityLabel={isSpeakingThis ? 'Stop reading message aloud' : 'Read message aloud'}
+              {...(Platform.OS === 'web'
+                ? ({ title: isSpeakingThis ? 'Stop speaking' : 'Read aloud' } as object)
+                : {})}
+            >
+              <AppIcon
+                name={isSpeakingThis ? 'stop-circle-outline' : 'volume-medium-outline'}
+                size={14}
+                color={isSpeakingThis ? colors.primaryText : colors.textMuted}
+              />
+              <Text style={[styles.speakBtnText, isSpeakingThis && styles.speakBtnTextActive]}>
+                {isSpeakingThis ? 'Stop' : 'Listen'}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {msg.card?.kind === 'cart_updated' ? (
           <Pressable
@@ -509,52 +642,221 @@ const ChatComposer = memo(function ChatComposer({
   onCancel: () => void;
 }) {
   const [input, setInput] = useState('');
+  const [unsupportedToast, setUnsupportedToast] = useState<string | null>(null);
+  const pulse = useRef(new Animated.Value(0)).current;
+  const isWeb = Platform.OS === 'web';
+
+  const {
+    supported: voiceSupported,
+    isListening,
+    error: voiceError,
+    unsupportedReason,
+    toggleListening,
+    stopListening,
+    clearError,
+  } = useVoiceInput({
+    language: 'en-IN',
+    onTranscript: (text) => {
+      setInput(text);
+    },
+  });
+
+  useEffect(() => {
+    if (streaming && isListening) {
+      stopListening();
+    }
+  }, [isListening, stopListening, streaming]);
+
+  useEffect(() => {
+    if (isWeb || !isListening) {
+      pulse.setValue(0);
+      return;
+    }
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, {
+          toValue: 1,
+          duration: 580,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulse, {
+          toValue: 0,
+          duration: 580,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [isListening, isWeb, pulse]);
+
   const canSend = Boolean(input.trim()) && !streaming;
 
   const submit = () => {
     const trimmed = input.trim();
     if (!trimmed || streaming) return;
+    if (isListening) {
+      stopListening();
+    }
+    clearError();
     setInput('');
     onSend(trimmed);
   };
 
+  const handleMicPress = () => {
+    if (streaming) return;
+    if (!voiceSupported) {
+      setUnsupportedToast(
+        unsupportedReason ?? 'Voice input is not supported in this browser.',
+      );
+      return;
+    }
+    setUnsupportedToast(null);
+    toggleListening(input);
+  };
+
+  const bannerText = isListening
+    ? 'Listening… speak your order and tap mic to stop.'
+    : voiceError ?? unsupportedToast;
+
+  const nativePulseStyle = !isWeb && isListening
+    ? {
+        transform: [
+          {
+            scale: pulse.interpolate({
+              inputRange: [0, 1],
+              outputRange: [1, 1.09],
+            }),
+          },
+        ],
+        opacity: pulse.interpolate({
+          inputRange: [0, 1],
+          outputRange: [1, 0.82],
+        }),
+      }
+    : undefined;
+
   return (
-    <View style={styles.composer}>
-      <TextInput
-        style={styles.input}
-        value={input}
-        onChangeText={setInput}
-        placeholder="Ask Genie for safe dishes or cart..."
-        placeholderTextColor={colors.textMuted}
-        editable={!streaming}
-        returnKeyType="send"
-        onSubmitEditing={submit}
-      />
-      {streaming ? (
-        <Pressable
-          style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
-          onPress={onCancel}
-          accessibilityRole="button"
-          accessibilityLabel="Stop response"
-        >
-          <ActivityIndicator size="small" color={colors.textInverse} />
-          <Text style={styles.sendText}>Stop</Text>
-        </Pressable>
-      ) : (
-        <Pressable
-          style={({ pressed }) => [
-            styles.sendBtn,
-            !canSend && styles.disabled,
-            pressed && canSend && styles.pressed,
+    <View style={styles.composerWrap}>
+      {bannerText ? (
+        <View
+          style={[
+            styles.voiceStatusBar,
+            isListening && styles.voiceStatusListening,
+            !isListening && Boolean(voiceError || unsupportedToast) && styles.voiceStatusError,
           ]}
-          onPress={submit}
-          disabled={!canSend}
-          accessibilityRole="button"
-          accessibilityLabel="Send message"
+          accessibilityLiveRegion="polite"
         >
-          <AppIcon name="send" size={16} color={colors.textInverse} />
-        </Pressable>
-      )}
+          <AppIcon
+            name={isListening ? 'mic' : 'information-circle-outline'}
+            size={14}
+            color={isListening ? colors.dangerText : colors.warningText}
+          />
+          <Text
+            style={[
+              styles.voiceStatusText,
+              isListening ? styles.voiceStatusTextListening : styles.voiceStatusTextWarning,
+            ]}
+          >
+            {bannerText}
+          </Text>
+          {!isListening && (voiceError || unsupportedToast) ? (
+            <Pressable
+              onPress={() => {
+                clearError();
+                setUnsupportedToast(null);
+              }}
+              hitSlop={8}
+              style={WEB_INTERACTIVE}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss voice message"
+            >
+              <AppIcon name="close" size={14} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
+      <View style={styles.composer}>
+        <TextInput
+          style={styles.input}
+          value={input}
+          onChangeText={(text) => {
+            if (isListening) stopListening();
+            setInput(text);
+          }}
+          placeholder={isListening ? 'Listening…' : 'Ask Genie for safe dishes or cart...'}
+          placeholderTextColor={isListening ? colors.dangerText : colors.textMuted}
+          editable={!streaming}
+          returnKeyType="send"
+          onSubmitEditing={submit}
+        />
+
+        <Animated.View style={[isWeb && isListening && styles.micPulseWeb, nativePulseStyle]}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.micBtn,
+              isListening && styles.micBtnActive,
+              (!voiceSupported || streaming) && styles.disabled,
+              pressed && !streaming && styles.pressed,
+            ]}
+            onPress={handleMicPress}
+            disabled={streaming}
+            accessibilityRole="button"
+            accessibilityState={{ busy: isListening, disabled: streaming || !voiceSupported }}
+            accessibilityLabel={
+              !voiceSupported
+                ? 'Voice input unavailable in this browser'
+                : isListening
+                  ? 'Stop voice input'
+                  : 'Start voice input'
+            }
+            {...(isWeb
+              ? ({
+                  title: !voiceSupported
+                    ? unsupportedReason ?? 'Voice input unavailable'
+                    : isListening
+                      ? 'Listening — tap to stop'
+                      : 'Speak your message (en-IN)',
+                } as object)
+              : {})}
+          >
+            <AppIcon
+              name={!voiceSupported ? 'mic-off-outline' : isListening ? 'mic' : 'mic-outline'}
+              size={18}
+              color={isListening ? colors.textInverse : colors.text}
+            />
+          </Pressable>
+        </Animated.View>
+
+        {streaming ? (
+          <Pressable
+            style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
+            onPress={onCancel}
+            accessibilityRole="button"
+            accessibilityLabel="Stop response"
+          >
+            <ActivityIndicator size="small" color={colors.textInverse} />
+            <Text style={styles.sendText}>Stop</Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            style={({ pressed }) => [
+              styles.sendBtn,
+              !canSend && styles.disabled,
+              pressed && canSend && styles.pressed,
+            ]}
+            onPress={submit}
+            disabled={!canSend}
+            accessibilityRole="button"
+            accessibilityLabel="Send message"
+          >
+            <AppIcon name="send" size={16} color={colors.textInverse} />
+          </Pressable>
+        )}
+      </View>
     </View>
   );
 });
@@ -565,6 +867,48 @@ function createStyles(colors: ThemeColors) {
     messages: { flex: 1 },
     messagesContent: { padding: SPACE.lg, gap: SPACE.md, paddingBottom: SPACE.xl },
     headerStack: { gap: SPACE.md, marginBottom: SPACE.xs },
+    headerVoiceBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginRight: SPACE.md,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: RADII.pill,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceMuted,
+      ...WEB_INTERACTIVE,
+    },
+    headerVoiceBtnActive: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    headerVoiceText: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    headerVoiceTextActive: {
+      color: colors.textInverse,
+    },
+    voiceNoticeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.warningSoft,
+      borderWidth: 1,
+      borderColor: colors.warningBorder,
+      borderRadius: RADII.sm,
+      paddingHorizontal: SPACE.md,
+      paddingVertical: SPACE.sm,
+    },
+    voiceNoticeText: {
+      flex: 1,
+      fontSize: 12,
+      color: colors.warningText,
+      fontWeight: '600',
+    },
     messageRow: {
       flexDirection: 'row',
       alignItems: 'flex-end',
@@ -606,6 +950,37 @@ function createStyles(colors: ThemeColors) {
     },
     bubbleText: { fontSize: 15, color: colors.text, lineHeight: 21 },
     userBubbleText: { color: colors.textInverse },
+    messageActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'flex-start',
+      marginTop: -2,
+    },
+    speakBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: RADII.pill,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceMuted,
+      ...WEB_INTERACTIVE,
+    },
+    speakBtnActive: {
+      borderColor: colors.primaryBorder,
+      backgroundColor: colors.primarySoft,
+    },
+    speakBtnText: {
+      fontSize: 11.5,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    speakBtnTextActive: {
+      color: colors.primaryText,
+      fontWeight: '700',
+    },
     inlineCard: {
       borderWidth: 1,
       borderColor: colors.primaryBorder,
@@ -662,15 +1037,69 @@ function createStyles(colors: ThemeColors) {
     },
     newChatText: { fontSize: 12, color: colors.primaryText, fontWeight: '700' },
     quickText: { fontSize: 12, color: colors.text, fontWeight: '600' },
+    composerWrap: {
+      backgroundColor: colors.surface,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+    },
+    voiceStatusBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: SPACE.md,
+      paddingVertical: 6,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    voiceStatusListening: {
+      backgroundColor: colors.dangerSoft,
+    },
+    voiceStatusError: {
+      backgroundColor: colors.warningSoft,
+    },
+    voiceStatusText: {
+      flex: 1,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    voiceStatusTextListening: {
+      color: colors.dangerText,
+    },
+    voiceStatusTextWarning: {
+      color: colors.warningText,
+    },
     composer: {
       flexDirection: 'row',
       alignItems: 'center',
       padding: SPACE.sm + 2,
       gap: SPACE.sm,
       backgroundColor: colors.surface,
-      borderTopWidth: 1,
-      borderTopColor: colors.border,
     },
+    micBtn: {
+      width: TOUCH_TARGET,
+      height: TOUCH_TARGET,
+      borderRadius: TOUCH_TARGET / 2,
+      borderWidth: 1,
+      borderColor: colors.borderStrong,
+      backgroundColor: colors.surfaceMuted,
+      justifyContent: 'center',
+      alignItems: 'center',
+      ...WEB_INTERACTIVE,
+    },
+    micBtnActive: {
+      backgroundColor: colors.danger,
+      borderColor: colors.danger,
+    },
+    micPulseWeb:
+      Platform.OS === 'web'
+        ? ({
+            animationName: 'twiggyMicPulse',
+            animationDuration: '1.15s',
+            animationTimingFunction: 'ease-in-out',
+            animationIterationCount: 'infinite',
+            willChange: 'transform, opacity',
+          } as unknown as ViewStyle)
+        : {},
     input: {
       flex: 1,
       borderWidth: 1,

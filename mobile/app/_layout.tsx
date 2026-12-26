@@ -67,6 +67,10 @@ function RootNavigator() {
         0% { transform: translateX(-110px); }
         100% { transform: translateX(220px); }
       }
+      @keyframes twiggyMicPulse {
+        0%, 100% { transform: scale(1); opacity: 1; }
+        50% { transform: scale(1.09); opacity: 0.82; }
+      }
       @media (prefers-reduced-motion: reduce) {
         * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
       }
