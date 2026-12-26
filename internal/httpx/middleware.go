@@ -9,12 +9,30 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kirankumar-varri/twiggy/internal/domain"
 )
+
+// expoHostingOriginRE matches HTTPS Expo Hosting production and preview URLs
+// (e.g. https://twiggy-genie.expo.app, https://twiggy-genie--preview.expo.app).
+// Strictly anchors scheme and host with valid DNS labels only (no ports, paths, or lookalikes).
+var expoHostingOriginRE = regexp.MustCompile(`^https://[a-z0-9-]+(\.[a-z0-9-]+)*\.expo\.app$`)
+
+// IsAllowedOrigin reports whether origin matches the explicit allowlist or an HTTPS *.expo.app origin.
+func IsAllowedOrigin(origin string, allow map[string]bool) bool {
+	norm := strings.ToLower(strings.TrimSpace(origin))
+	if norm == "" {
+		return false
+	}
+	if allow[norm] {
+		return true
+	}
+	return expoHostingOriginRE.MatchString(norm)
+}
 
 type reqIDCtxKey struct{}
 
@@ -94,22 +112,23 @@ func BodyLimit(maxBytes int64) func(http.Handler) http.Handler {
 	}
 }
 
-// CORS enforces an explicit Origin allowlist.
+// CORS enforces an explicit Origin allowlist plus HTTPS *.expo.app origins.
 func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 	allow := toLowerSet(allowedOrigins)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			origin := strings.TrimSpace(r.Header.Get("Origin"))
-			if origin != "" {
-				if allow[strings.ToLower(origin)] {
-					w.Header().Set("Access-Control-Allow-Origin", origin)
-					w.Header().Set("Vary", "Origin")
-					w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-Id, Mcp-Session-Id")
-					w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-				}
+			allowed := origin != "" && IsAllowedOrigin(origin, allow)
+			if allowed {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+				w.Header().Set("Vary", "Origin")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-Request-Id, Mcp-Session-Id, MCP-Protocol-Version")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, WWW-Authenticate")
 			}
 			if r.Method == http.MethodOptions {
-				if origin != "" && !allow[strings.ToLower(origin)] {
+				if origin != "" && !allowed {
 					writeError(w, domain.NewError(domain.ErrForbidden, "origin not allowed"))
 					return
 				}
@@ -133,7 +152,7 @@ func OriginHostGuard(allowedHosts, allowedOrigins []string) func(http.Handler) h
 				return
 			}
 			origin := strings.TrimSpace(r.Header.Get("Origin"))
-			if origin != "" && !originSet[strings.ToLower(origin)] {
+			if origin != "" && !IsAllowedOrigin(origin, originSet) {
 				writeError(w, domain.NewError(domain.ErrForbidden, "origin not allowed"))
 				return
 			}

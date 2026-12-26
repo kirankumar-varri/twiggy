@@ -40,7 +40,7 @@ func LoadConfig() Config {
 		EvalEnabled:         envBool("EVAL_ENABLED", false),
 		EvalMaxActiveUsers:  envInt("EVAL_MAX_ACTIVE_USERS", 100),
 		EvalTokenTTL:        time.Duration(envInt("EVAL_TOKEN_TTL_MIN", 30)) * time.Minute,
-		AllowedOrigins:      envCSV("ALLOWED_ORIGINS", []string{"http://localhost:8081", "http://127.0.0.1:8081"}),
+		AllowedOrigins:      envCSV("ALLOWED_ORIGINS", []string{"http://localhost:8081", "http://127.0.0.1:8081", "http://localhost:19006"}),
 		AllowedHosts:        envCSV("ALLOWED_HOSTS", []string{"localhost", "127.0.0.1"}),
 		MaxBodyBytes:        int64(envInt("MAX_BODY_BYTES", 64*1024)),
 		RateLimitPerMin:     envInt("RATE_LIMIT_PER_MIN", 120),

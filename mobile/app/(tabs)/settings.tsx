@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -58,13 +59,22 @@ export default function SettingsScreen() {
 
   const copyToClipboard = async (value: string, label: string) => {
     try {
+      if (Platform.OS === 'web') {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(value);
+          setCopiedNotice(`${label} copied`);
+          setTimeout(() => setCopiedNotice(null), 2500);
+          return;
+        }
+        throw new Error('clipboard unavailable');
+      }
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const Clipboard = require('expo-clipboard') as { setStringAsync: (text: string) => Promise<boolean> };
       await Clipboard.setStringAsync(value);
       setCopiedNotice(`${label} copied`);
       setTimeout(() => setCopiedNotice(null), 2500);
     } catch {
-      Alert.alert('Copy unavailable', 'Clipboard module is unavailable in this runtime.');
+      Alert.alert('Copy unavailable', 'Clipboard is unavailable in this browser or runtime.');
     }
   };
 

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -316,12 +317,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin != "" {
 		norm := normalizeOrigin(origin)
-		if norm == "" || !s.allowedOrigins[norm] {
+		if !s.isAllowedOrigin(norm) {
 			s.logger.Warn("mcp_request_rejected", "outcome", "forbidden_origin")
 			writeHTTPJSONError(w, http.StatusForbidden, CodeForbidden, "Origin header not allowed")
 			return
 		}
 		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
 		w.Header().Set("Vary", "Origin")
 		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, WWW-Authenticate")
 	}
@@ -329,8 +331,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodOptions:
 		if origin != "" {
-			w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-Request-Id, Mcp-Session-Id, MCP-Protocol-Version")
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -398,6 +400,18 @@ func (s *Server) writeUnauthorized(w http.ResponseWriter, reason string) {
 	w.Header().Set("WWW-Authenticate", hdr)
 	s.logger.Warn("mcp_unauthorized", "outcome", reason)
 	writeHTTPJSONError(w, http.StatusUnauthorized, CodeUnauthenticated, "Authentication required")
+}
+
+var mcpExpoOriginRE = regexp.MustCompile(`^https://[a-z0-9-]+(\.[a-z0-9-]+)*\.expo\.app$`)
+
+func (s *Server) isAllowedOrigin(norm string) bool {
+	if norm == "" {
+		return false
+	}
+	if s.allowedOrigins[norm] {
+		return true
+	}
+	return mcpExpoOriginRE.MatchString(norm)
 }
 
 func (s *Server) isAllowedHost(hostHeader string) bool {

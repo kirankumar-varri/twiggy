@@ -78,6 +78,16 @@ let cachedExpoSqliteDriver: SqliteCacheDriver | null = null;
 
 function getExpoSqliteDriver(): SqliteCacheDriver {
   if (cachedExpoSqliteDriver) return cachedExpoSqliteDriver;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { Platform?: { OS?: string } };
+    if (rn?.Platform?.OS === 'web') {
+      cachedExpoSqliteDriver = createInMemorySqliteDriver();
+      return cachedExpoSqliteDriver;
+    }
+  } catch {
+    // Running outside React Native runtime.
+  }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const SQLite = require('expo-sqlite') as {
     openDatabaseAsync: (name: string) => Promise<{

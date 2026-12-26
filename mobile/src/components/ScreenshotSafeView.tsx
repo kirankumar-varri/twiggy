@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { AppIcon } from './AppIcon.tsx';
 import { useThemeColors, type ThemeColors } from '../theme/colors.ts';
 import { RADII, SPACE } from '../theme/tokens.ts';
@@ -20,7 +20,7 @@ export function ScreenshotSafeView({
   const [protectedActive, setProtectedActive] = useState(false);
 
   useEffect(() => {
-    if (!active) {
+    if (!active || Platform.OS === 'web') {
       setProtectedActive(false);
       return;
     }

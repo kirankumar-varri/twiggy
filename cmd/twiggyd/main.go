@@ -152,7 +152,21 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 
 	mcpAdapter := mcpCommerceAdapter{api: commerceAPI}
 	workOSVerifier := auth.NewWorkOSJWTVerifier(cfg.MCPOAuthIssuer, cfg.MCPOAuthResourceURL)
-	mcpAllowedOrigins := append([]string(nil), cfg.AllowedOrigins...)
+	// Always include local Expo web dev origins without altering non-MCP connector isolation.
+	baseOrigins := append([]string(nil), cfg.AllowedOrigins...)
+	for _, devOrigin := range []string{"http://localhost:8081", "http://localhost:19006"} {
+		exists := false
+		for _, o := range baseOrigins {
+			if strings.EqualFold(strings.TrimSpace(o), devOrigin) {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			baseOrigins = append(baseOrigins, devOrigin)
+		}
+	}
+	mcpAllowedOrigins := append([]string(nil), baseOrigins...)
 	if workOSVerifier.Enabled() {
 		// Exact-match origins for hosted MCP connectors only (never wildcard; never widens /api/me or /agent/stream).
 		for _, connectorOrigin := range []string{"https://chatgpt.com", "https://claude.ai"} {
@@ -243,8 +257,8 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 		twiggygql.DefaultGuardConfig(),
 	))
 	mux.Handle("/agent/stream", httpx.Chain(
-		newAgentStreamHandler(deps, provider, sessions, cfg.AllowedHosts, cfg.AllowedOrigins),
-		httpx.OriginHostGuard(cfg.AllowedHosts, cfg.AllowedOrigins),
+		newAgentStreamHandler(deps, provider, sessions, cfg.AllowedHosts, baseOrigins),
+		httpx.OriginHostGuard(cfg.AllowedHosts, baseOrigins),
 	))
 
 	// Protected identity check route.
@@ -258,7 +272,7 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 				"path":    strings.TrimSpace(r.URL.Path),
 			})
 		}),
-		httpx.OriginHostGuard(cfg.AllowedHosts, cfg.AllowedOrigins),
+		httpx.OriginHostGuard(cfg.AllowedHosts, baseOrigins),
 		auth.BearerMiddleware(authBackend),
 	)
 	mux.Handle("/api/me", protected)
@@ -268,7 +282,7 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 		httpx.RequestID,
 		httpx.Recover(logger),
 		httpx.SecurityHeaders,
-		mcpScopedCORS(cfg.AllowedOrigins, mcpAllowedOrigins),
+		mcpScopedCORS(baseOrigins, mcpAllowedOrigins),
 		httpx.BodyLimit(cfg.MaxBodyBytes),
 		ipLimiter.Middleware,
 	)
@@ -280,6 +294,7 @@ func buildServerWithProviderE(cfg platform.Config, logger *slog.Logger, provider
 // mcpScopedCORS applies mcpOrigins only to /mcp and RFC 9728 metadata routes so
 // hosted OAuth connectors (e.g. exact https://chatgpt.com, https://claude.ai) can
 // complete CORS preflight without widening CORS on /graphql, /agent/stream, or /api/me.
+// Both scopes accept HTTPS *.expo.app origins via httpx.IsAllowedOrigin.
 func mcpScopedCORS(baseOrigins, mcpOrigins []string) func(http.Handler) http.Handler {
 	baseMW := httpx.CORS(baseOrigins)
 	mcpSet := make(map[string]bool, len(mcpOrigins))
@@ -297,12 +312,13 @@ func mcpScopedCORS(baseOrigins, mcpOrigins []string) func(http.Handler) http.Han
 				return
 			}
 			origin := strings.TrimSpace(r.Header.Get("Origin"))
-			allowed := origin != "" && mcpSet[strings.ToLower(origin)]
+			allowed := origin != "" && httpx.IsAllowedOrigin(origin, mcpSet)
 			if allowed {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
 				w.Header().Set("Vary", "Origin")
-				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id, X-Request-Id")
-				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, MCP-Protocol-Version, Mcp-Session-Id, X-Request-Id")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 				w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, WWW-Authenticate")
 			}
 			if r.Method == http.MethodOptions {

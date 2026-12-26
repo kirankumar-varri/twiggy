@@ -299,6 +299,70 @@ func TestWorkOSDiscoveryAndHeaderToggle(t *testing.T) {
 			t.Fatalf("OPTIONS /agent/stream origin https://chatgpt.com: expected 403, got %d", respAgentOpt.StatusCode)
 		}
 
+		// Expo Hosting (*.expo.app) and local Expo web dev origins must pass CORS preflight
+		// with credentials, PUT/PATCH/DELETE methods, and Mcp-Session-Id across all routes.
+		for _, webOrigin := range []string{
+			"https://twiggy-genie.expo.app",
+			"https://twiggy-genie--preview123.expo.app",
+			"http://localhost:8081",
+			"http://localhost:19006",
+		} {
+			for _, route := range []string{"/graphql", "/mcp", "/agent/stream"} {
+				reqWebOpt, _ := http.NewRequest(http.MethodOptions, srv.URL+route, nil)
+				reqWebOpt.Header.Set("Origin", webOrigin)
+				reqWebOpt.Header.Set("Access-Control-Request-Method", "POST")
+				reqWebOpt.Header.Set("Access-Control-Request-Headers", "content-type,authorization,mcp-session-id")
+				respWebOpt, err := http.DefaultClient.Do(reqWebOpt)
+				if err != nil {
+					t.Fatalf("OPTIONS %s origin %s: %v", route, webOrigin, err)
+				}
+				_ = respWebOpt.Body.Close()
+				if respWebOpt.StatusCode != http.StatusNoContent {
+					t.Fatalf("OPTIONS %s origin %s: expected 204, got %d", route, webOrigin, respWebOpt.StatusCode)
+				}
+				if got := respWebOpt.Header.Get("Access-Control-Allow-Origin"); got != webOrigin {
+					t.Fatalf("OPTIONS %s origin %s: ACAO=%q", route, webOrigin, got)
+				}
+				if got := respWebOpt.Header.Get("Access-Control-Allow-Credentials"); got != "true" {
+					t.Fatalf("OPTIONS %s origin %s: ACAC=%q want true", route, webOrigin, got)
+				}
+				acam := respWebOpt.Header.Get("Access-Control-Allow-Methods")
+				for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+					if !strings.Contains(acam, m) {
+						t.Fatalf("OPTIONS %s origin %s: ACAM=%q missing %s", route, webOrigin, acam, m)
+					}
+				}
+				if !strings.Contains(strings.ToLower(respWebOpt.Header.Get("Access-Control-Allow-Headers")), "mcp-session-id") {
+					t.Fatalf("OPTIONS %s origin %s: ACAH missing mcp-session-id", route, webOrigin)
+				}
+				if !strings.Contains(strings.ToLower(respWebOpt.Header.Get("Access-Control-Expose-Headers")), "mcp-session-id") {
+					t.Fatalf("OPTIONS %s origin %s: ACEH missing mcp-session-id", route, webOrigin)
+				}
+			}
+		}
+
+		// Lookalike and HTTP (non-HTTPS) expo.app origins must remain forbidden everywhere.
+		for _, badOrigin := range []string{
+			"https://evil.expo.app.evil.com",
+			"https://expo.app.evil.com",
+			"http://twiggy-genie.expo.app",
+			"https://twiggy-genie.expo.app:8443",
+		} {
+			for _, route := range []string{"/graphql", "/mcp", "/agent/stream"} {
+				reqBad, _ := http.NewRequest(http.MethodOptions, srv.URL+route, nil)
+				reqBad.Header.Set("Origin", badOrigin)
+				reqBad.Header.Set("Access-Control-Request-Method", "POST")
+				respBad, err := http.DefaultClient.Do(reqBad)
+				if err != nil {
+					t.Fatalf("OPTIONS %s origin %s: %v", route, badOrigin, err)
+				}
+				_ = respBad.Body.Close()
+				if respBad.StatusCode != http.StatusForbidden {
+					t.Fatalf("OPTIONS %s origin %s: expected 403, got %d", route, badOrigin, respBad.StatusCode)
+				}
+			}
+		}
+
 		// Exact-match connector origins are permitted on /mcp when OAuth is enabled.
 		for _, allowedOrigin := range []string{"https://chatgpt.com", "https://claude.ai"} {
 			req, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{}`))

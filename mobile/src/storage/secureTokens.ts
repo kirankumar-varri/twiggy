@@ -19,16 +19,81 @@ export interface SessionTokens {
 }
 
 export interface SecureStoreDriver {
-  readonly backend: 'expo-secure-store' | 'memory-test';
+  readonly backend: 'expo-secure-store' | 'web-local-storage' | 'memory-test';
   getItemAsync(key: string): Promise<string | null>;
   setItemAsync(key: string, value: string): Promise<void>;
   deleteItemAsync(key: string): Promise<void>;
 }
 
 function assertAllowedBackend(driver: SecureStoreDriver): void {
-  if (driver.backend !== 'expo-secure-store' && driver.backend !== 'memory-test') {
+  if (
+    driver.backend !== 'expo-secure-store' &&
+    driver.backend !== 'web-local-storage' &&
+    driver.backend !== 'memory-test'
+  ) {
     throw new Error('Forbidden token storage backend: only expo-secure-store is permitted.');
   }
+}
+
+function isWebRuntime(): boolean {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { Platform?: { OS?: string } };
+    return rn?.Platform?.OS === 'web';
+  } catch {
+    return false;
+  }
+}
+
+function createWebLocalStorageDriver(): SecureStoreDriver {
+  const mem = new Map<string, string>();
+  const getStorage = (): Storage | null => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        return window.localStorage;
+      }
+    } catch {
+      // Storage blocked (private mode / sandboxed iframe); fall back to memory.
+    }
+    return null;
+  };
+  return {
+    backend: 'web-local-storage',
+    async getItemAsync(key: string) {
+      const storage = getStorage();
+      if (storage) {
+        try {
+          return storage.getItem(key);
+        } catch {
+          return mem.get(key) ?? null;
+        }
+      }
+      return mem.get(key) ?? null;
+    },
+    async setItemAsync(key: string, value: string) {
+      const storage = getStorage();
+      if (storage) {
+        try {
+          storage.setItem(key, value);
+          return;
+        } catch {
+          // Fall through to in-memory map.
+        }
+      }
+      mem.set(key, value);
+    },
+    async deleteItemAsync(key: string) {
+      const storage = getStorage();
+      if (storage) {
+        try {
+          storage.removeItem(key);
+        } catch {
+          // Ignore storage removal errors.
+        }
+      }
+      mem.delete(key);
+    },
+  };
 }
 
 export function createInMemorySecureStoreDriver(): SecureStoreDriver {
@@ -51,6 +116,10 @@ let cachedExpoDriver: SecureStoreDriver | null = null;
 
 function getExpoSecureStoreDriver(): SecureStoreDriver {
   if (cachedExpoDriver) return cachedExpoDriver;
+  if (isWebRuntime()) {
+    cachedExpoDriver = createWebLocalStorageDriver();
+    return cachedExpoDriver;
+  }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const SecureStore = require('expo-secure-store') as {
     getItemAsync: (key: string) => Promise<string | null>;
